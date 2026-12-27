@@ -61,7 +61,7 @@ interface GateBridge {
  * to materialize bridges.
  */
 export class World {
-  public readonly halfSize = 95;
+  public readonly halfSize = 175;
   public readonly colliders: THREE.Box3[] = [];
   public readonly obstacles: THREE.Object3D[] = [];
   public readonly checkpoints: Checkpoint[] = [];
