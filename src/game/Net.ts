@@ -1,4 +1,5 @@
 import mqtt, { type MqttClient } from 'mqtt';
+import Peer, { type DataConnection } from 'peerjs';
 
 export type NetMessage =
   | { type: 'hello'; name: string }
@@ -37,12 +38,16 @@ export class Net {
   public onConnected: () => void = () => {};
 
   private client: MqttClient | null = null;
+  private peer: Peer | null = null;
+  private peerConn: DataConnection | null = null;
   private myName = '奶龙';
   private peerSeen = false;
   private helloTimer: ReturnType<typeof setInterval> | null = null;
 
   public get connected(): boolean {
-    return this.peerSeen && this.client !== null && this.client.connected;
+    return this.peerSeen &&
+      ((this.client !== null && this.client.connected) ||
+       (this.peerConn !== null && this.peerConn.open));
   }
 
   private topic(who: 'host' | 'guest'): string {
@@ -56,6 +61,7 @@ export class Net {
     this.roomCode = randomCode();
     this.setStatus('waiting', `房间码 ${this.roomCode}，等待朋友加入…`);
     this.connect(0);
+    this.connectPeer();
   }
 
   public joinRoom(code: string, name: string): void {
@@ -65,6 +71,7 @@ export class Net {
     this.roomCode = code.trim().toUpperCase();
     this.setStatus('connecting', '正在连接房间…');
     this.connect(0);
+    this.connectPeer();
   }
 
   private connect(brokerIndex: number): void {
@@ -97,20 +104,7 @@ export class Net {
       } catch {
         return;
       }
-      if (msg.type === 'hello') {
-        this.peerName = msg.name;
-        if (!this.peerSeen) {
-          this.peerSeen = true;
-          this.setStatus('connected', '已连接！');
-          this.send({ type: 'hello', name: this.myName });
-          this.onConnected();
-        }
-      } else if (msg.type === 'bye') {
-        this.peerSeen = false;
-        this.setStatus('error', '对方已离开房间');
-        return;
-      }
-      this.onMessage(msg);
+      this.handleIncoming(msg);
     });
 
     const failover = setTimeout(() => {
@@ -130,7 +124,50 @@ export class Net {
     });
   }
 
+  private handleIncoming(msg: NetMessage): void {
+    if (msg.type === 'hello') {
+      this.peerName = msg.name;
+      if (!this.peerSeen) {
+        this.peerSeen = true;
+        this.setStatus('connected', '已连接！');
+        this.send({ type: 'hello', name: this.myName });
+        this.onConnected();
+      }
+    } else if (msg.type === 'bye') {
+      this.peerSeen = false;
+      this.setStatus('error', '对方已离开房间');
+      return;
+    }
+    this.onMessage(msg);
+  }
+
+  /** WebRTC transport via PeerJS cloud signaling, in parallel with MQTT. */
+  private connectPeer(): void {
+    try {
+      const id = `neon-parkour-${this.roomCode.toLowerCase()}`;
+      this.peer = this.isHost ? new Peer(id) : new Peer();
+      this.peer.on('error', () => { /* MQTT may still succeed */ });
+      const bind = (conn: DataConnection) => {
+        this.peerConn = conn;
+        conn.on('open', () => {
+          this.send({ type: 'hello', name: this.myName });
+        });
+        conn.on('data', (data) => this.handleIncoming(data as NetMessage));
+      };
+      if (this.isHost) {
+        this.peer.on('connection', bind);
+      } else {
+        this.peer.on('open', () => {
+          bind(this.peer!.connect(id, { reliable: true }));
+        });
+      }
+    } catch {
+      /* ignore, MQTT fallback */
+    }
+  }
+
   public send(msg: NetMessage): void {
+    if (this.peerConn && this.peerConn.open) this.peerConn.send(msg);
     if (!this.client || !this.client.connected) return;
     const target = this.topic(this.isHost ? 'host' : 'guest');
     this.client.publish(target, JSON.stringify(msg), { qos: 0 });
@@ -149,6 +186,10 @@ export class Net {
       this.client.end(true);
     }
     this.client = null;
+    this.peerConn?.close();
+    this.peer?.destroy();
+    this.peerConn = null;
+    this.peer = null;
     this.peerSeen = false;
     this.status = 'idle';
   }

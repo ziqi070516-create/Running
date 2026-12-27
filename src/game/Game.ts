@@ -428,6 +428,7 @@ export class Game {
       } else if (msg.type === 'level') {
         if (!this.net.isHost && msg.level !== this.level) this.loadLevel(msg.level);
       } else if (msg.type === 'start') {
+        if (this.countdown > 0) return;
         if (msg.level !== this.level) this.loadLevel(msg.level);
         this.resetGame();
         this.enterPlayingState(this.lastPointerType === 'touch');
