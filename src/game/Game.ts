@@ -241,7 +241,13 @@ export class Game {
     const nextBtn = document.getElementById('btn-next-level');
     nextBtn?.addEventListener('click', () => {
       (nextBtn as HTMLButtonElement).blur();
-      if (this.level < 15) this.loadLevel(this.level + 1);
+      if (this.level < 15) {
+        this.loadLevel(this.level + 1);
+        // Jump straight into the next level, no extra start click.
+        if (!this.net.connected || this.net.isHost) {
+          (document.getElementById('start-btn') as HTMLButtonElement | null)?.click();
+        }
+      }
     });
     window.addEventListener('wheel', (e) => {
       if (this.state === 'playing') {
