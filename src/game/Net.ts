@@ -13,6 +13,7 @@ export type NetStatus = 'idle' | 'waiting' | 'connecting' | 'connected' | 'error
 // Public MQTT broker over secure WebSocket: no server of our own needed,
 // works through NATs/firewalls that block direct WebRTC.
 const BROKERS = [
+  'wss://mqtt.eclipseprojects.io:443/mqtt',
   'wss://broker.emqx.io:8084/mqtt',
   'wss://broker.hivemq.com:8884/mqtt',
 ];
@@ -112,6 +113,13 @@ export class Net {
       this.onMessage(msg);
     });
 
+    const failover = setTimeout(() => {
+      if (!client.connected && brokerIndex + 1 < BROKERS.length && !this.peerSeen) {
+        client.end(true);
+        this.connect(brokerIndex + 1);
+      }
+    }, 7000);
+    client.on('connect', () => clearTimeout(failover));
     client.on('error', () => {
       if (brokerIndex + 1 < BROKERS.length && !this.peerSeen) {
         client.end(true);
