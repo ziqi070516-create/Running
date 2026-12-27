@@ -36,6 +36,7 @@ export class Player {
   private grappleTimer = 0;
   private roll = 0;
   public wallRunCooldown = 0;
+  private teleportGrace = 0;
   public speedMultiplier = 1;
   private windVelocity = new THREE.Vector3();
   // Lets a jump pressed slightly before landing still register.
@@ -117,6 +118,8 @@ export class Player {
     this.pitch = 0;
     this.isGrounded = false;
     this.clearInputs();
+    this.windVelocity.set(0, 0, 0);
+    this.teleportGrace = 0.9;
     this.syncCamera();
   }
 
@@ -186,6 +189,10 @@ export class Player {
       this.moveDir.normalize();
     }
 
+    if (this.teleportGrace > 0) {
+      this.teleportGrace = Math.max(0, this.teleportGrace - dt);
+      this.moveDir.set(0, 0, 0);
+    }
     const isSprinting =
       this.touchSprint || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
     if (this.boostTimer > 0) this.boostTimer = Math.max(0, this.boostTimer - dt);

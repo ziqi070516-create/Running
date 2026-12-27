@@ -561,7 +561,7 @@ export class World {
     this.addBridge(-1, 7.0, -81.5, 3.4, 8);
     this.addPlatform(1, 7.4, -88.5, 6, 5, this.matPlatformAlt);
     this.addPortal(1, 7.4, -88.5, new THREE.Vector3(-4, 10.3, -105), 0);
-    this.addPlatform(-4, 10.0, -105, 8.5, 8.5);
+    this.addPlatform(-4, 10.0, -105, 10, 10);
     this.addCheckpoint(-5, 10.0, -104, 0);
     this.addStar(-4, 11.8, -105);
     this.addPlatform(0, 9.4, -110.5, 4.2, 4.2);
