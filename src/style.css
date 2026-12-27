@@ -37,6 +37,21 @@ body,
   touch-action: none;
 }
 
+/* While playing, hide the OS cursor everywhere except on buttons
+   (pause / touch controls still need a visible pointer in fallback mode). */
+body.playing,
+body.playing #game-canvas,
+body.playing #hud,
+body.playing #touch-controls,
+body.playing #look-zone,
+body.playing #joystick-zone {
+  cursor: none;
+}
+
+body.playing button {
+  cursor: pointer;
+}
+
 #damage-vignette {
   position: fixed;
   inset: 0;
