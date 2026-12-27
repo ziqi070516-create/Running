@@ -390,7 +390,10 @@ body.touch-mode #ammo-panel {
 }
 
 #menu-overlay.hidden {
-  opacity: 0;
+  /* display:none, not just opacity: the fade transition can stall when
+     pointer lock engages in the same moment, leaving the pause card
+     visibly stuck over the resumed game. */
+  display: none;
   pointer-events: none;
 }
 
