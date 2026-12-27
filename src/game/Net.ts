@@ -4,7 +4,7 @@ import Peer, { type DataConnection } from 'peerjs';
 export type NetMessage =
   | { type: 'hello'; name: string; character?: string }
   | { type: 'state'; x: number; y: number; z: number; yaw: number; level: number; elapsed: number }
-  | { type: 'start'; level: number }
+  | { type: 'start'; level: number; raceId?: number }
   | { type: 'finish'; time: number }
   | { type: 'level'; level: number }
   | { type: 'push'; dx: number; dz: number; power: number }

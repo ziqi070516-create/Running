@@ -106,6 +106,10 @@ export class UI {
     }
   }
 
+  public isMenuVisible(): boolean {
+    return !this.menuOverlay.classList.contains('hidden');
+  }
+
   public hideMenu(): void {
     this.menuOverlay.classList.add('hidden');
     this.startBtn.blur();

@@ -44,6 +44,8 @@ export class Game {
   private portalCooldown = 0;
   private pushCooldown = 0;
   private remotePushTilt = 0;
+  private lastRaceId = 0;
+  private touchMode = false;
   private lastTime = performance.now();
   private isFiring = false;
   // Last mouse position for hover-look (pointer-lock fallback, e.g.
@@ -143,12 +145,19 @@ export class Game {
         this.resetGame();
       }
       if (this.net.connected && this.net.isHost && this.state !== 'paused') {
-        this.net.send({ type: 'start', level: this.level });
+        const raceId = Date.now();
+        this.lastRaceId = raceId;
+        const startMsg = { type: 'start' as const, level: this.level, raceId };
+        this.net.send(startMsg);
+        // MQTT QoS 0 can drop a packet; repeat so the guest reliably
+        // leaves the menu. The guest dedups by raceId.
+        window.setTimeout(() => this.net.send(startMsg), 600);
+        window.setTimeout(() => this.net.send(startMsg), 1400);
         this.beginCountdown();
       }
 
       const pointerType = (e as PointerEvent).pointerType;
-      if (pointerType === 'touch') {
+      if (pointerType === 'touch' || this.shouldShowTouch()) {
         this.enterPlayingState(true);
       } else {
         this.requestPointerLockOrTouch();
@@ -360,8 +369,19 @@ export class Game {
     }
   }
 
+  private shouldShowTouch(): boolean {
+    if (this.lastPointerType === 'touch') return true;
+    // Phone/tablet without a fine pointer (mouse): always show buttons,
+    // even if we never saw a touch pointerdown (e.g. guest joined and
+    // the host started before they tapped anything else).
+    const coarse = window.matchMedia('(pointer: coarse)').matches;
+    const fine = window.matchMedia('(pointer: fine)').matches;
+    return coarse && !fine;
+  }
+
   private enterPlayingState(showTouch: boolean): void {
     this.state = 'playing';
+    this.touchMode = showTouch;
     this.mouseLastPos = null;
     // Hide the OS cursor while playing even when pointer lock could not
     // engage (drag-look fallback); the crosshair is the aim point.
@@ -448,12 +468,15 @@ export class Game {
         this.remoteTarget.set(msg.x, msg.y, msg.z);
         this.remoteYaw = msg.yaw;
       } else if (msg.type === 'level') {
-        if (!this.net.isHost && msg.level !== this.level) this.loadLevel(msg.level);
+        if (!this.net.isHost && msg.level !== this.level && this.state !== 'playing') {
+          this.loadLevel(msg.level);
+        }
       } else if (msg.type === 'start') {
-        if (this.countdown > 0) return;
+        if (msg.raceId && msg.raceId === this.lastRaceId && this.state === 'playing') return;
+        if (msg.raceId) this.lastRaceId = msg.raceId;
         if (msg.level !== this.level) this.loadLevel(msg.level);
         this.resetGame();
-        this.enterPlayingState(this.lastPointerType === 'touch');
+        this.enterPlayingState(this.shouldShowTouch());
         this.beginCountdown();
       } else if (msg.type === 'push') {
         if (this.state === 'playing' && this.countdown <= 0) {
@@ -583,7 +606,7 @@ export class Game {
     const nextBtn = document.getElementById('btn-next-level');
     if (nextBtn) nextBtn.classList.add('hidden');
     this.resetGame();
-    this.ui.showMenu('start');
+    if (this.state !== 'playing') this.ui.showMenu('start');
     const levelNames = ['', '熔岩浮岛', '闪烁平台 + 传送门', '狂风 + 低重力',
       '墙壁跑 + 抓钩（E）', '熔岩长征（长路线）', '狂风峡谷（长路线）',
       '传送迷宫（长路线）', '终极试炼（超长路线）', '冰封滑道', '传送带工厂',
@@ -758,6 +781,15 @@ export class Game {
     this.targets.update(dt);
 
     this.updateRemoteAvatar(dt);
+
+    if (this.state === 'playing') {
+      // Self-heal: a late network message or stray UI toggle must never
+      // leave the start menu or missing touch buttons over a live race.
+      if (this.ui.isMenuVisible()) this.ui.hideMenu();
+      if (this.touchMode && !this.touchControls.isVisible()) {
+        this.touchControls.show();
+      }
+    }
 
     if (this.state === 'playing' && this.countdown > 0) {
       this.countdown -= dt;

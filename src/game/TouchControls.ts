@@ -48,6 +48,10 @@ export class TouchControls {
     this.root.classList.remove('hidden');
   }
 
+  public isVisible(): boolean {
+    return !this.root.classList.contains('hidden');
+  }
+
   public hide(): void {
     document.body.classList.remove('touch-mode');
     this.root.classList.add('hidden');
