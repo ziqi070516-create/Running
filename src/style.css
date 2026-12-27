@@ -38,18 +38,16 @@ body,
 }
 
 /* While playing, hide the OS cursor everywhere except on buttons
-   (pause / touch controls still need a visible pointer in fallback mode). */
+   (pause / touch controls still need a visible pointer in fallback mode).
+   The universal selector matters: whatever element happens to be under
+   the mouse (HUD cards, look zone, vignette) must not resurrect it. */
 body.playing,
-body.playing #game-canvas,
-body.playing #hud,
-body.playing #touch-controls,
-body.playing #look-zone,
-body.playing #joystick-zone {
-  cursor: none;
+body.playing * {
+  cursor: none !important;
 }
 
 body.playing button {
-  cursor: pointer;
+  cursor: pointer !important;
 }
 
 #damage-vignette {

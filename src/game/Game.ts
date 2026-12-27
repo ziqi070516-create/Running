@@ -283,12 +283,20 @@ export class Game {
     // Hide the OS cursor while playing even when pointer lock could not
     // engage (drag-look fallback); the crosshair is the aim point.
     document.body.classList.add('playing');
+    this.setCursorHidden(true);
     this.ui.hideMenu();
     if (showTouch) {
       this.touchControls.show();
     } else {
       this.touchControls.hide();
     }
+  }
+
+  private setCursorHidden(hidden: boolean): void {
+    const cursor = hidden ? 'none' : '';
+    document.documentElement.style.cursor = cursor;
+    document.body.style.cursor = cursor;
+    this.canvas.style.cursor = cursor;
   }
 
   private pauseGame(): void {
@@ -299,6 +307,7 @@ export class Game {
     if (this.state === 'playing') {
       this.state = 'paused';
       document.body.classList.remove('playing');
+      this.setCursorHidden(false);
       this.ui.showMenu('paused');
     }
   }
@@ -384,6 +393,7 @@ export class Game {
         if (this.player.hp <= 0) {
           this.state = 'gameover';
           document.body.classList.remove('playing');
+          this.setCursorHidden(false);
           this.isFiring = false;
           this.touchControls.hide();
           if (document.pointerLockElement) {
