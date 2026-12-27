@@ -756,8 +756,8 @@ export class Game {
     if (this.portalCooldown > 0) this.portalCooldown -= dt;
     if (this.portalCooldown <= 0) {
       for (const portal of this.world.portals) {
-        if (Math.hypot(pos.x - portal.position.x, pos.z - portal.position.z) < 1.5 &&
-            Math.abs(pos.y - portal.position.y) < 2.6) {
+        if (Math.hypot(pos.x - portal.position.x, pos.z - portal.position.z) < 2.3 &&
+            Math.abs(pos.y - portal.position.y) < 3.4) {
           this.player.teleport(portal.exit, portal.exitYaw);
           this.portalCooldown = 1.2;
           this.ui.showToast('🌀 传送！');

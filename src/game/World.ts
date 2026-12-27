@@ -560,7 +560,7 @@ export class World {
     this.addCheckpoint(-4, 6.8, -73.5, 0);
     this.addBridge(-1, 7.0, -81.5, 3.4, 8);
     this.addPlatform(1, 7.4, -88.5, 6, 5, this.matPlatformAlt);
-    this.addPortal(1, 7.4, -90, new THREE.Vector3(-4, 10.2, -104), 0);
+    this.addPortal(1, 7.4, -88.5, new THREE.Vector3(-4, 10.3, -105), 0);
     this.addPlatform(-4, 10.0, -105, 6, 6);
     this.addCheckpoint(-5, 10.0, -104, 0);
     this.addStar(-4, 11.8, -105);
