@@ -26,8 +26,9 @@ export class Game {
   private score = 0;
   private lastTime = performance.now();
   private isFiring = false;
-  // Last mouse position while drag-looking (pointer-lock fallback).
-  private mouseDragLast: { x: number; y: number } | null = null;
+  // Last mouse position for hover-look (pointer-lock fallback, e.g.
+  // iPad Safari which has no Pointer Lock API at all).
+  private mouseLastPos: { x: number; y: number } | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -140,33 +141,37 @@ export class Game {
       this.tryShoot();
 
       if (document.pointerLockElement !== this.canvas) {
-        // No lock yet: drag to look, and try to lock for full mouse look.
-        this.mouseDragLast = { x: e.clientX, y: e.clientY };
+        // No lock yet: hover-look applies, and try to lock for full mouse look.
+        this.mouseLastPos = { x: e.clientX, y: e.clientY };
         this.requestPointerLockOrTouch();
       }
     });
 
     window.addEventListener('mousemove', (e) => {
-      // Drag-look fallback when pointer lock is unavailable. Deltas
-      // accumulate, so repeated drags can turn a full 360 degrees.
-      if (this.state !== 'playing' || !this.mouseDragLast) return;
+      // Hover-look fallback when pointer lock is unavailable (iPad Safari
+      // has no Pointer Lock API): moving the mouse turns the view, no
+      // button hold needed. Edge-turn in the game loop covers the screen
+      // boundary, where the cursor can travel no further.
+      if (this.state !== 'playing') return;
       if (document.pointerLockElement === this.canvas) return;
-      const dx = e.clientX - this.mouseDragLast.x;
-      const dy = e.clientY - this.mouseDragLast.y;
-      this.mouseDragLast = { x: e.clientX, y: e.clientY };
+      const last = this.mouseLastPos;
+      this.mouseLastPos = { x: e.clientX, y: e.clientY };
+      if (!last) return;
+      const dx = e.clientX - last.x;
+      const dy = e.clientY - last.y;
+      if (Math.abs(dx) > 240 || Math.abs(dy) > 240) return;
       this.player.applyLookDelta(dx, dy, 1.6);
     });
 
     window.addEventListener('mouseup', (e) => {
       if (e.button === 0) {
         this.isFiring = false;
-        this.mouseDragLast = null;
       }
     });
 
     window.addEventListener('blur', () => {
       this.isFiring = false;
-      this.mouseDragLast = null;
+      this.mouseLastPos = null;
     });
 
     // Fullscreen toggle: menu button (also reachable from pause) or F key.
@@ -280,6 +285,7 @@ export class Game {
 
   private enterPlayingState(showTouch: boolean): void {
     this.state = 'playing';
+    this.mouseLastPos = null;
     // Hide the OS cursor while playing even when pointer lock could not
     // engage (drag-look fallback); the crosshair is the aim point.
     document.body.classList.add('playing');
@@ -301,7 +307,7 @@ export class Game {
 
   private pauseGame(): void {
     this.isFiring = false;
-    this.mouseDragLast = null;
+    this.mouseLastPos = null;
     this.player.clearInputs();
     this.touchControls.hide();
     if (this.state === 'playing') {
@@ -352,6 +358,27 @@ export class Game {
     this.syncUI();
   }
 
+  // Without pointer lock the cursor stops at the screen edge and hover-look
+  // runs out of travel. While the cursor rests near an edge, keep turning
+  // in that direction so a full 360 is always reachable.
+  private applyEdgeTurn(dt: number): void {
+    if (document.pointerLockElement === this.canvas || !this.mouseLastPos) return;
+    const margin = 28;
+    const speed = 620; // equivalent mouse px per second at full strength
+    const { x, y } = this.mouseLastPos;
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    let dx = 0;
+    let dy = 0;
+    if (x <= margin) dx = -speed * (0.35 + 0.65 * (1 - x / margin));
+    else if (x >= w - margin) dx = speed * (0.35 + 0.65 * (1 - (w - x) / margin));
+    if (y <= margin) dy = -speed * 0.7 * (0.35 + 0.65 * (1 - y / margin));
+    else if (y >= h - margin) dy = speed * 0.7 * (0.35 + 0.65 * (1 - (h - y) / margin));
+    if (dx !== 0 || dy !== 0) {
+      this.player.applyLookDelta(dx * dt, dy * dt, 1.6);
+    }
+  }
+
   private syncUI(): void {
     this.ui.updateStats(this.player.hp, this.player.maxHp, this.kills, this.score);
     this.ui.updateAmmo(this.weapon.ammo, this.weapon.maxAmmo, this.weapon.isReloading);
@@ -373,6 +400,7 @@ export class Game {
         this.touchControls.isSprinting
       );
 
+      this.applyEdgeTurn(dt);
       this.player.update(dt, this.world.colliders);
 
       if (this.isFiring) {
