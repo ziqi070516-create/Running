@@ -386,9 +386,9 @@ export class World {
     this.addPlatform(0, 0, 18, 9, 9);
     this.addPlatform(2, 0.5, 11, 3.6, 3.6, this.matPlatformAlt);
     this.addBlinkPlatform(-1, 1.0, 6, 0);
-    this.addBlinkPlatform(2, 1.5, 1, 1.2);
+    this.addBlinkPlatform(2, 1.5, 1, 0.35);
     this.addStar(2, 3.2, 1);
-    this.addBlinkPlatform(-1.5, 2.0, -4, 2.4);
+    this.addBlinkPlatform(-1.5, 2.0, -4, 0.7);
     this.addPlatform(0, 2.4, -9.5, 7, 6);
     this.addCheckpoint(0, 2.4, -8.5, 0);
     this.addPortal(0, 2.4, -11.5, new THREE.Vector3(6, 8.2, -30), 0);
@@ -405,8 +405,8 @@ export class World {
     this.addPad(-3, 6.6, -60, 'bounce');
     this.addPlatform(2, 10.2, -65, 4.6, 4.6);
     this.addStar(0, 11.4, -62.5);
-    this.addBlinkPlatform(4.5, 9.4, -70, 0.6);
-    this.addBlinkPlatform(1, 8.6, -74.5, 1.8);
+    this.addBlinkPlatform(4.5, 9.4, -70, 0);
+    this.addBlinkPlatform(1, 8.6, -74.5, 0.35);
     this.addPlatform(3, 6.4, -82, 9, 8, this.matPlatformAlt);
     this.addStar(3, 8.2, -78);
     this.addFinishRing();
@@ -435,9 +435,9 @@ export class World {
     this.addPlatform(0, 5.4, -39.5, 6, 5, this.matPlatformAlt);
     this.addMovingPlatform(0, 5.8, -45, 'x', 4, 1.25);
     this.addBlinkPlatform(-4, 6.2, -50, 0);
-    this.addBlinkPlatform(0, 6.6, -54.5, 1.2);
+    this.addBlinkPlatform(0, 6.6, -54.5, 0.35);
     this.addStar(0, 8.4, -54.5);
-    this.addBlinkPlatform(4, 7.0, -59, 2.4);
+    this.addBlinkPlatform(4, 7.0, -59, 0.7);
     this.addPlatform(4, 7.2, -64, 6, 5);
     this.addPad(4, 7.2, -65, 'speed');
     this.addWindZone(2, 9, -70, 14, 7, 10, new THREE.Vector3(-6, 0, -4));
@@ -496,6 +496,12 @@ export class World {
   }
 
   public reset(): void {
+    this.time = 0;
+    for (const bp of this.blinking) {
+      bp.solid = true;
+      (bp.mesh.material as THREE.MeshStandardMaterial).opacity = 1;
+      if (!this.colliders.includes(bp.collider)) this.colliders.push(bp.collider);
+    }
     for (const star of this.stars) {
       star.taken = false;
       star.mesh.visible = true;
@@ -536,34 +542,11 @@ export class World {
       }
     }
     for (const bp of this.blinking) {
-      const cycle = (this.time + bp.offset) % 3.6;
-      const solid = cycle < 2.3;
+      const cycle = (this.time + bp.offset) % 4.6;
+      const solid = cycle < 3.4;
       const mat = bp.mesh.material as THREE.MeshStandardMaterial;
       mat.opacity = solid ? 1 : 0.22;
-      mat.emissiveIntensity = cycle > 1.9 && cycle < 2.3
-        ? (Math.sin(this.time * 24) > 0 ? 1.6 : 0.3) : 0.7;
-      if (solid !== bp.solid) {
-        bp.solid = solid;
-        if (solid) this.colliders.push(bp.collider);
-        else {
-          const i = this.colliders.indexOf(bp.collider);
-          if (i >= 0) this.colliders.splice(i, 1);
-        }
-      }
-    }
-    for (const portal of this.portals) portal.ring.rotation.y += dt * 2.2;
-    this.scene.traverse((obj) => {
-      if (obj.name === 'wind-streak') {
-        obj.position.x += dt * 6;
-        if (obj.position.x > 14) obj.position.x = -14;
-      }
-    });
-    for (const bp of this.blinking) {
-      const cycle = (this.time + bp.offset) % 3.6;
-      const solid = cycle < 2.3;
-      const mat = bp.mesh.material as THREE.MeshStandardMaterial;
-      mat.opacity = solid ? 1 : 0.22;
-      mat.emissiveIntensity = cycle > 1.9 && cycle < 2.3
+      mat.emissiveIntensity = cycle > 2.9 && cycle < 3.4
         ? (Math.sin(this.time * 24) > 0 ? 1.6 : 0.3) : 0.7;
       if (solid !== bp.solid) {
         bp.solid = solid;
