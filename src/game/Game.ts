@@ -580,11 +580,11 @@ export class Game {
 
     // Wall-running: airborne next to a red wall while moving forward.
     let wallSide = 0;
-    if (!this.player.isGrounded && !this.player.grappleTarget) {
+    if (!this.player.isGrounded && !this.player.grappleTarget && this.player.wallRunCooldown <= 0) {
       for (const wall of this.world.wallRunWalls) {
         const expanded = wall.clone().expandByScalar(1.05);
         if (expanded.containsPoint(pos) &&
-            pos.y > wall.min.y - 0.5 && pos.y < wall.max.y) {
+            pos.y > wall.min.y - 0.5 && pos.y < wall.max.y - 2.2) {
           wallSide = pos.x < (wall.min.x + wall.max.x) / 2 ? 1 : -1;
           break;
         }

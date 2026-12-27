@@ -455,12 +455,12 @@ export class World {
 
   private addWallRunWall(x: number, baseY: number, z: number, length: number): void {
     const wall = new THREE.Mesh(
-      new THREE.BoxGeometry(0.6, 5, length),
+      new THREE.BoxGeometry(0.6, 7.5, length),
       new THREE.MeshStandardMaterial({
         color: 0xf43f5e, roughness: 0.45, metalness: 0.25,
         emissive: 0x9f1239, emissiveIntensity: 0.55,
       }));
-    wall.position.set(x, baseY + 2.5, z);
+    wall.position.set(x, baseY + 3.75, z);
     wall.castShadow = true;
     this.scene.add(wall);
     this.obstacles.push(wall);

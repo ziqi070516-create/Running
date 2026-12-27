@@ -35,6 +35,7 @@ export class Player {
   public grappleTarget: THREE.Vector3 | null = null;
   private grappleTimer = 0;
   private roll = 0;
+  public wallRunCooldown = 0;
   public speedMultiplier = 1;
   private windVelocity = new THREE.Vector3();
   // Lets a jump pressed slightly before landing still register.
@@ -160,6 +161,9 @@ export class Player {
   }
 
   public update(dt: number, colliders: THREE.Box3[]): void {
+    if (this.wallRunCooldown > 0) {
+      this.wallRunCooldown = Math.max(0, this.wallRunCooldown - dt);
+    }
     if (this.damageCooldown > 0) {
       this.damageCooldown = Math.max(0, this.damageCooldown - dt);
     }
@@ -194,10 +198,11 @@ export class Player {
 
     // Wall jump: leap away from the wall.
     if (this.wallRunning && !this.isGrounded && this.jumpBuffer > 0) {
-      this.velocity.y = this.jumpSpeed * 0.92;
+      this.velocity.y = this.jumpSpeed * 0.8;
       this.windVelocity.x = -this.wallSide * 3.4;
       this.jumpBuffer = 0;
       this.wallRunning = false;
+      this.wallRunCooldown = 0.4;
     }
 
     // Jump (held Space, or a jump buffered just before landing)
