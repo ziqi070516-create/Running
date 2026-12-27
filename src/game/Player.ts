@@ -30,6 +30,11 @@ export class Player {
   private damageCooldown = 0;
   private boostTimer = 0;
   public gravityScale = 1;
+  public wallRunning = false;
+  public wallSide = 0; // -1 wall on left, +1 wall on right
+  public grappleTarget: THREE.Vector3 | null = null;
+  private grappleTimer = 0;
+  private roll = 0;
   public speedMultiplier = 1;
   private windVelocity = new THREE.Vector3();
   // Lets a jump pressed slightly before landing still register.
@@ -125,6 +130,12 @@ export class Player {
     this.windVelocity.multiplyScalar(Math.max(0, 1 - dt * 1.6));
   }
 
+  public startGrapple(target: THREE.Vector3): void {
+    this.grappleTarget = target.clone();
+    this.grappleTimer = 1.8;
+    this.isGrounded = false;
+  }
+
   public boost(duration: number): void {
     this.boostTimer = Math.max(this.boostTimer, duration);
   }
@@ -181,6 +192,15 @@ export class Player {
     this.velocity.z = this.moveDir.z * speed + this.windVelocity.z;
     this.windVelocity.multiplyScalar(Math.max(0, 1 - dt * 2.2));
 
+    // Wall jump: leap away from the wall.
+    if (this.wallRunning && !this.isGrounded &&
+        (this.keys.has('Space') || this.jumpBuffer > 0)) {
+      this.velocity.y = this.jumpSpeed * 1.05;
+      this.windVelocity.x += -this.wallSide * 7;
+      this.jumpBuffer = 0;
+      this.wallRunning = false;
+    }
+
     // Jump (held Space, or a jump buffered just before landing)
     if (this.jumpBuffer > 0) {
       this.jumpBuffer = Math.max(0, this.jumpBuffer - dt);
@@ -189,8 +209,26 @@ export class Player {
       this.doJump();
     }
 
-    // Gravity
-    this.velocity.y -= this.gravity * this.gravityScale * dt;
+    // Grapple pull overrides gravity while active.
+    if (this.grappleTarget) {
+      this.grappleTimer -= dt;
+      const to = new THREE.Vector3().subVectors(this.grappleTarget, this.position);
+      const dist = to.length();
+      if (dist < 2.2 || this.grappleTimer <= 0) {
+        this.grappleTarget = null;
+        this.velocity.y = Math.max(this.velocity.y, 4.5);
+      } else {
+        to.normalize().multiplyScalar(17);
+        this.velocity.x = to.x;
+        this.velocity.z = to.z;
+        this.velocity.y = to.y;
+      }
+    } else if (this.wallRunning && !this.isGrounded) {
+      // Wall-run: greatly reduced gravity, gentle slide down.
+      this.velocity.y = Math.max(this.velocity.y - this.gravity * 0.12 * dt, -1.4);
+    } else {
+      this.velocity.y -= this.gravity * this.gravityScale * dt;
+    }
 
     // Move & resolve X
     this.position.x += this.velocity.x * dt;
@@ -285,5 +323,8 @@ export class Player {
     );
     this.camera.rotation.y = this.yaw;
     this.camera.rotation.x = this.pitch;
+    const targetRoll = this.wallRunning && !this.isGrounded ? this.wallSide * 0.28 : 0;
+    this.roll += (targetRoll - this.roll) * 0.12;
+    this.camera.rotation.z = this.roll;
   }
 }

@@ -90,6 +90,9 @@ export class Game {
       onSwitch: () => {
         if (this.state === 'playing') this.switchWeapon(this.weapon.currentIndex + 1);
       },
+      onGrapple: () => {
+        if (this.state === 'playing') this.tryGrapple();
+      },
     });
 
     this.resetGame();
@@ -215,7 +218,7 @@ export class Game {
     const nextBtn = document.getElementById('btn-next-level');
     nextBtn?.addEventListener('click', () => {
       (nextBtn as HTMLButtonElement).blur();
-      if (this.level < 3) this.loadLevel(this.level + 1);
+      if (this.level < 4) this.loadLevel(this.level + 1);
     });
     window.addEventListener('wheel', (e) => {
       if (this.state === 'playing') {
@@ -227,6 +230,7 @@ export class Game {
         const digit = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'].indexOf(e.code);
         if (digit >= 0) this.switchWeapon(digit);
         if (e.code === 'KeyQ') this.switchWeapon(this.weapon.currentIndex + 1);
+        if (e.code === 'KeyE') this.tryGrapple();
       }
       if (e.code === 'KeyF' && !e.repeat) {
         this.toggleFullscreen();
@@ -371,7 +375,30 @@ export class Game {
     this.resetGame();
     this.ui.showMenu('start');
     this.ui.showToast(level === 1 ? '第 1 关：熔岩浮岛' :
-      level === 2 ? '第 2 关：闪烁平台 + 传送门' : '第 3 关：狂风 + 低重力');
+      level === 2 ? '第 2 关：闪烁平台 + 传送门' :
+      level === 3 ? '第 3 关：狂风 + 低重力' : '第 4 关：墙壁跑 + 抓钩（E）');
+  }
+
+  private tryGrapple(): void {
+    const pos = this.player.position;
+    const forward = new THREE.Vector3();
+    this.camera.getWorldDirection(forward);
+    let best: THREE.Vector3 | null = null;
+    let bestScore = -1;
+    for (const anchor of this.world.grappleAnchors) {
+      const to = new THREE.Vector3().subVectors(anchor, pos);
+      const dist = to.length();
+      if (dist > 30 || dist < 2) continue;
+      const score = to.normalize().dot(forward);
+      if (score > 0.72 && score > bestScore) {
+        bestScore = score;
+        best = anchor;
+      }
+    }
+    if (best) {
+      this.player.startGrapple(best);
+      this.ui.showToast('🪝 抓钩！');
+    }
   }
 
   private switchWeapon(index: number): void {
@@ -435,7 +462,7 @@ export class Game {
     this.ui.showMenu('gameover', this.elapsed, this.starsCollected, best);
     const nextBtn = document.getElementById('btn-next-level');
     if (nextBtn) {
-      nextBtn.classList.toggle('hidden', this.level >= 3);
+      nextBtn.classList.toggle('hidden', this.level >= 4);
       nextBtn.textContent = `▶ 下一关（第 ${this.level + 1} 关）`;
     }
   }
@@ -549,6 +576,25 @@ export class Game {
           return;
         }
       }
+    }
+
+    // Wall-running: airborne next to a red wall while moving forward.
+    let wallSide = 0;
+    if (!this.player.isGrounded && !this.player.grappleTarget) {
+      for (const wall of this.world.wallRunWalls) {
+        const expanded = wall.clone().expandByScalar(1.05);
+        if (expanded.containsPoint(pos) &&
+            pos.y > wall.min.y - 0.5 && pos.y < wall.max.y) {
+          wallSide = pos.x < (wall.min.x + wall.max.x) / 2 ? 1 : -1;
+          break;
+        }
+      }
+    }
+    const wasWallRunning = this.player.wallRunning;
+    this.player.wallRunning = wallSide !== 0;
+    this.player.wallSide = wallSide;
+    if (this.player.wallRunning && !wasWallRunning) {
+      this.ui.showToast('🧗 墙壁跑！空格可蹬墙跳');
     }
 
     // Wind gusts and low gravity zones.

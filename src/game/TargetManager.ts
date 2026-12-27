@@ -38,6 +38,11 @@ export class TargetManager {
       this.addTarget(0, 8.2, -32.5, 0);
       this.addTarget(2.5, 9.4, -34.5, 0);
       this.addTarget(5, 8.2, -32.5, 0);
+    } else if (level === 4) {
+      this.addTarget(-2, 9.4, -67, 0);
+      this.addTarget(1.5, 10.6, -69.5, 0);
+      this.addTarget(5, 9.4, -67, 0);
+      this.addTarget(1.5, 8.4, -65, 0);
     } else {
       this.addTarget(-4.2, 4.2, -9.5, 0);
       this.addTarget(0, 5.6, -11.5, 0);

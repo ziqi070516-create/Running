@@ -71,6 +71,8 @@ export class World {
   public readonly portals: Portal[] = [];
   public readonly windZones: Zone[] = [];
   public readonly lowGravZones: THREE.Box3[] = [];
+  public readonly wallRunWalls: THREE.Box3[] = [];
+  public readonly grappleAnchors: THREE.Vector3[] = [];
   public readonly level: number;
   public readonly startPos = new THREE.Vector3(0, 0, 19);
   public readonly startYaw = 0;
@@ -105,11 +107,12 @@ export class World {
     this.buildLava();
     if (this.level === 2) this.buildCourse2();
     else if (this.level === 3) this.buildCourse3();
+    else if (this.level === 4) this.buildCourse4();
     else this.buildCourse();
   }
 
   private setupEnvironment(): void {
-    const bg = this.level === 2 ? 0x160b2e : this.level === 3 ? 0x04202b : 0x0b1220;
+    const bg = this.level === 2 ? 0x160b2e : this.level === 3 ? 0x04202b : this.level === 4 ? 0x1c0a14 : 0x0b1220;
     this.scene.background = new THREE.Color(bg);
     this.scene.fog = new THREE.Fog(bg, 45, 150);
   }
@@ -450,6 +453,78 @@ export class World {
     this.addFinishRing();
   }
 
+  private addWallRunWall(x: number, baseY: number, z: number, length: number): void {
+    const wall = new THREE.Mesh(
+      new THREE.BoxGeometry(0.6, 5, length),
+      new THREE.MeshStandardMaterial({
+        color: 0xf43f5e, roughness: 0.45, metalness: 0.25,
+        emissive: 0x9f1239, emissiveIntensity: 0.55,
+      }));
+    wall.position.set(x, baseY + 2.5, z);
+    wall.castShadow = true;
+    this.scene.add(wall);
+    this.obstacles.push(wall);
+    const collider = new THREE.Box3().setFromObject(wall);
+    this.colliders.push(collider);
+    this.wallRunWalls.push(collider);
+    // Chevron stripes so the runnable surface reads clearly.
+    const stripeMat = new THREE.MeshBasicMaterial({ color: 0xfda4af });
+    for (let i = 0; i < Math.floor(length / 2); i++) {
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.28, 1.1), stripeMat);
+      stripe.position.set(x + (x < 0 ? 0.34 : -0.34), baseY + 2.2, z - length / 2 + 1 + i * 2);
+      stripe.rotation.x = 0.6;
+      this.scene.add(stripe);
+    }
+  }
+
+  private addGrappleAnchor(x: number, y: number, z: number): void {
+    const orb = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.55, 0),
+      new THREE.MeshStandardMaterial({
+        color: 0xfacc15, emissive: 0xeab308, emissiveIntensity: 1.3, roughness: 0.25,
+      }));
+    orb.position.set(x, y, z);
+    orb.name = 'grapple-anchor';
+    this.scene.add(orb);
+    const halo = new THREE.Mesh(
+      new THREE.TorusGeometry(0.95, 0.05, 8, 32),
+      new THREE.MeshBasicMaterial({ color: 0xfde68a, transparent: true, opacity: 0.7 }));
+    halo.position.copy(orb.position);
+    halo.name = 'grapple-anchor';
+    this.scene.add(halo);
+    this.grappleAnchors.push(new THREE.Vector3(x, y, z));
+  }
+
+  /** Level 4: wall-running + grapple anchors + mixed finale. */
+  private buildCourse4(): void {
+    this.finishPos.set(0, 6.8, -82);
+    this.addPlatform(0, 0, 18, 9, 9);
+    this.addPlatform(0, 0.4, 12, 4, 4, this.matPlatformAlt);
+    // Wall-run corridor: sprint, jump toward the red wall, keep running.
+    this.addWallRunWall(-2.6, 0.4, 2, 16);
+    this.addWallRunWall(2.6, 0.4, -4, 12);
+    this.addStar(0, 3.4, 2);
+    this.addPlatform(0, 1.6, -11.5, 7, 6);
+    this.addCheckpoint(0, 1.6, -10.5, 0);
+    // Grapple chasm: press E aiming at the golden anchor.
+    this.addGrappleAnchor(0, 9, -24);
+    this.addStar(0, 6.5, -24);
+    this.addPlatform(0, 3.2, -32, 6, 6, this.matPlatformAlt);
+    this.addCheckpoint(0, 3.2, -31, 0);
+    this.addGrappleAnchor(-5, 11, -41);
+    this.addPlatform(-5, 5.0, -47, 5.5, 5.5);
+    this.addBlinkPlatform(-1, 5.4, -52, 0, 4.4);
+    this.addBlinkPlatform(3, 5.8, -56.5, 0.35, 4.4);
+    this.addStar(3, 7.6, -56.5);
+    this.addPlatform(3, 6.2, -62, 6.5, 5.5);
+    this.addBridge(1.5, 6.5, -68, 3.4, 7);
+    this.addPlatform(0, 6.8, -74, 5, 4.5, this.matPlatformAlt);
+    this.addPad(0, 6.8, -74.5, 'bounce');
+    this.addStar(0, 9.6, -77.5);
+    this.addPlatform(0, 6.8, -82, 9, 8, this.matPlatformAlt);
+    this.addFinishRing();
+  }
+
   private buildCourse(): void {
     this.addPlatform(0, 0, 18, 9, 9);
     this.addPlatform(-1, 0.4, 10.5, 4, 4, this.matPlatformAlt);
@@ -560,6 +635,9 @@ export class World {
       }
     }
     for (const portal of this.portals) portal.ring.rotation.y += dt * 2.2;
+    this.scene.traverse((obj) => {
+      if (obj.name === 'grapple-anchor') obj.rotation.y += dt * 2.4;
+    });
     this.scene.traverse((obj) => {
       if (obj.name === 'wind-streak') {
         obj.position.x += dt * 6;
