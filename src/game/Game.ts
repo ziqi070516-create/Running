@@ -5,6 +5,8 @@ import { Weapon } from './Weapon';
 import { TargetManager } from './TargetManager';
 import { UI } from './UI';
 import { TouchControls } from './TouchControls';
+import { Net } from './Net';
+import { buildNailong, buildNameSprite } from './Nailong';
 
 type GameState = 'menu' | 'playing' | 'paused' | 'gameover';
 
@@ -28,6 +30,16 @@ export class Game {
   private falls = 0;
   private finished = false;
   private level = 1;
+  private readonly net = new Net();
+  private remoteAvatar: THREE.Group | null = null;
+  private remoteTarget = new THREE.Vector3(0, 0, 18);
+  private remoteYaw = 0;
+  private countdown = 0;
+  private lastCountdownShown = -1;
+  private peerFinishTime: number | null = null;
+  private stateSendTimer = 0;
+  private lastPointerType = 'mouse';
+  private avatarAnimTime = 0;
   private portalCooldown = 0;
   private lastTime = performance.now();
   private isFiring = false;
@@ -100,6 +112,7 @@ export class Game {
     this.ui.showMenu('start');
 
     this.bindEvents();
+    this.setupOnline();
     this.loop();
   }
 
@@ -115,8 +128,17 @@ export class Game {
     // and keyboard must still get pointer lock, mouse look and mouse fire;
     // a finger tap gets the touch controls.
     this.ui.onStartClick((e) => {
+      this.lastPointerType = (e as PointerEvent).pointerType || 'mouse';
+      if (this.net.connected && !this.net.isHost && this.state !== 'paused') {
+        this.ui.showToast('🐉 等房主点击开始竞速…');
+        return;
+      }
       if (this.state === 'gameover') {
         this.resetGame();
+      }
+      if (this.net.connected && this.net.isHost && this.state !== 'paused') {
+        this.net.send({ type: 'start', level: this.level });
+        this.beginCountdown();
       }
 
       const pointerType = (e as PointerEvent).pointerType;
@@ -360,6 +382,113 @@ export class Game {
     }
   }
 
+  private beginCountdown(): void {
+    this.countdown = 3;
+    this.lastCountdownShown = -1;
+    this.peerFinishTime = null;
+  }
+
+  private setupOnline(): void {
+    const statusEl = document.getElementById('online-status')!;
+    const nameInput = document.getElementById('player-name') as HTMLInputElement;
+    const codeInput = document.getElementById('room-code-input') as HTMLInputElement;
+    const myName = () => (nameInput.value.trim() || '奶龙').slice(0, 8);
+
+    this.net.onStatus = (status, detail) => {
+      if (status === 'waiting') {
+        statusEl.innerHTML =
+          `把房间码发给朋友：<span class="room-code">${this.net.roomCode}</span><br>等待加入…`;
+      } else {
+        statusEl.textContent = detail;
+      }
+    };
+    this.net.onConnected = () => {
+      if (!this.remoteAvatar) {
+        this.remoteAvatar = buildNailong();
+        this.remoteAvatar.position.copy(this.remoteTarget);
+        this.scene.add(this.remoteAvatar);
+      }
+      this.ui.showToast('🐉 对方已加入！房主选关后点开始竞速');
+      statusEl.textContent = this.net.isHost
+        ? '朋友已加入！选好关卡，点「开始跑酷」开赛'
+        : '已加入房间，等房主开始…';
+    };
+    this.net.onMessage = (msg) => {
+      if (msg.type === 'hello') {
+        statusEl.textContent = `🐉 ${msg.name} 已加入！` +
+          (this.net.isHost ? '选关后点开始竞速' : '等房主开始…');
+        if (this.remoteAvatar && !this.remoteAvatar.getObjectByName('name-label')) {
+          const label = buildNameSprite(msg.name);
+          label.name = 'name-label';
+          this.remoteAvatar.add(label);
+        }
+      } else if (msg.type === 'state') {
+        this.remoteTarget.set(msg.x, msg.y, msg.z);
+        this.remoteYaw = msg.yaw;
+      } else if (msg.type === 'level') {
+        if (!this.net.isHost && msg.level !== this.level) this.loadLevel(msg.level);
+      } else if (msg.type === 'start') {
+        if (msg.level !== this.level) this.loadLevel(msg.level);
+        this.resetGame();
+        this.enterPlayingState(this.lastPointerType === 'touch');
+        this.beginCountdown();
+      } else if (msg.type === 'finish') {
+        this.peerFinishTime = msg.time;
+        if (this.finished) {
+          this.ui.showToast(this.elapsed < msg.time
+            ? '🏆 你赢了！' : '🐉 对方先冲线，再接再厉！');
+        } else {
+          this.ui.showToast(`🐉 对方已冲线（${msg.time.toFixed(1)}秒），加油！`);
+        }
+      }
+    };
+
+    document.getElementById('btn-create-room')?.addEventListener('click', (e) => {
+      (e.currentTarget as HTMLButtonElement).blur();
+      this.net.createRoom(myName());
+    });
+    document.getElementById('btn-join-room')?.addEventListener('click', (e) => {
+      (e.currentTarget as HTMLButtonElement).blur();
+      const code = codeInput.value.trim();
+      if (code.length < 4) {
+        statusEl.textContent = '请输入朋友给你的房间码';
+        return;
+      }
+      this.net.joinRoom(code, myName());
+    });
+    window.addEventListener('pointerdown', (e) => {
+      this.lastPointerType = e.pointerType || 'mouse';
+    });
+  }
+
+  private updateRemoteAvatar(dt: number): void {
+    if (!this.remoteAvatar) return;
+    this.remoteAvatar.visible = this.net.connected;
+    if (!this.net.connected) return;
+    const pos = this.remoteAvatar.position;
+    const dist = pos.distanceTo(this.remoteTarget);
+    if (dist > 8) pos.copy(this.remoteTarget);
+    else pos.lerp(this.remoteTarget, Math.min(1, dt * 10));
+    let yawDiff = this.remoteYaw - this.remoteAvatar.rotation.y;
+    while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+    while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+    this.remoteAvatar.rotation.y += yawDiff * Math.min(1, dt * 10);
+
+    // Cute run animation: bob + wing flap + arm swing.
+    this.avatarAnimTime += dt * (dist > 0.05 ? 11 : 2.5);
+    const t = this.avatarAnimTime;
+    const body = this.remoteAvatar.children[0];
+    if (body) body.position.y = 0.62 + Math.abs(Math.sin(t)) * 0.07;
+    for (const name of ['wing-l', 'wing-r']) {
+      const wing = this.remoteAvatar.getObjectByName(name);
+      if (wing) wing.rotation.x = 0.5 + Math.sin(t * 1.6) * 0.55;
+    }
+    for (const [name, phase] of [['arm-l', 0], ['arm-r', Math.PI]] as const) {
+      const arm = this.remoteAvatar.getObjectByName(name);
+      if (arm) arm.rotation.x = Math.sin(t + phase) * 0.7;
+    }
+  }
+
   private loadLevel(level: number): void {
     this.level = level;
     this.scene = new THREE.Scene();
@@ -367,6 +496,10 @@ export class Game {
     this.world = new World(this.scene, level);
     this.targets = new TargetManager(this.scene, level);
     this.weapon.setScene(this.scene);
+    if (this.remoteAvatar) this.scene.add(this.remoteAvatar);
+    if (this.net.connected && this.net.isHost) {
+      this.net.send({ type: 'level', level });
+    }
     document.querySelectorAll('.level-btn').forEach((btn) => {
       btn.classList.toggle('active', Number((btn as HTMLElement).dataset.level) === level);
     });
@@ -460,6 +593,15 @@ export class Game {
       }
     } catch { /* storage unavailable */ }
     this.ui.showMenu('gameover', this.elapsed, this.starsCollected, best);
+    if (this.net.connected) {
+      this.net.send({ type: 'finish', time: this.elapsed });
+      if (this.peerFinishTime !== null) {
+        this.ui.showToast(this.elapsed < this.peerFinishTime
+          ? '🏆 你赢了！' : '🐉 对方先冲线，再接再厉！');
+      } else {
+        this.ui.showToast('🏁 你先冲线，等对方完成…');
+      }
+    }
     const nextBtn = document.getElementById('btn-next-level');
     if (nextBtn) {
       nextBtn.classList.toggle('hidden', this.level >= 4);
@@ -536,7 +678,17 @@ export class Game {
     const carry = this.world.update(dt, this.player.position, this.player.isGrounded);
     this.targets.update(dt);
 
-    if (this.state === 'playing') {
+    this.updateRemoteAvatar(dt);
+
+    if (this.state === 'playing' && this.countdown > 0) {
+      this.countdown -= dt;
+      const shown = Math.ceil(this.countdown);
+      if (shown !== this.lastCountdownShown && shown > 0) {
+        this.lastCountdownShown = shown;
+        this.ui.showToast(`🐉 ${shown}…`);
+      }
+      if (this.countdown <= 0) this.ui.showToast('🏁 出发！');
+    } else if (this.state === 'playing') {
       this.elapsed += dt;
       this.player.setTouchMove(
         this.touchControls.moveX,
@@ -555,6 +707,19 @@ export class Game {
         Math.abs(this.player.velocity.x) > 0.2 || Math.abs(this.player.velocity.z) > 0.2;
       this.weapon.update(dt, isMoving && this.player.isGrounded);
       this.syncUI();
+    }
+
+    if (this.net.connected && this.state === 'playing') {
+      this.stateSendTimer -= dt;
+      if (this.stateSendTimer <= 0) {
+        this.stateSendTimer = 1 / 15;
+        this.net.send({
+          type: 'state',
+          x: this.player.position.x, y: this.player.position.y,
+          z: this.player.position.z, yaw: this.player.yaw,
+          level: this.level, elapsed: this.elapsed,
+        });
+      }
     }
 
     this.renderer.render(this.scene, this.camera);

@@ -14,7 +14,7 @@ export class Player {
   // The player spawns standing on the floor.
   public isGrounded = true;
 
-  private yaw = 0;
+  public yaw = 0;
   private pitch = 0;
   private readonly sensitivity = 0.0022;
 

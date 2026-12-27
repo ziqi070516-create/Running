@@ -1,0 +1,147 @@
+import mqtt, { type MqttClient } from 'mqtt';
+
+export type NetMessage =
+  | { type: 'hello'; name: string }
+  | { type: 'state'; x: number; y: number; z: number; yaw: number; level: number; elapsed: number }
+  | { type: 'start'; level: number }
+  | { type: 'finish'; time: number }
+  | { type: 'level'; level: number }
+  | { type: 'bye' };
+
+export type NetStatus = 'idle' | 'waiting' | 'connecting' | 'connected' | 'error';
+
+// Public MQTT broker over secure WebSocket: no server of our own needed,
+// works through NATs/firewalls that block direct WebRTC.
+const BROKERS = [
+  'wss://broker.emqx.io:8084/mqtt',
+  'wss://broker.hivemq.com:8884/mqtt',
+];
+
+function randomCode(): string {
+  const chars = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  let code = '';
+  for (let i = 0; i < 6; i++) code += chars[Math.floor(Math.random() * chars.length)];
+  return code;
+}
+
+/** 2-player race connection over a public MQTT broker, room-code based. */
+export class Net {
+  public status: NetStatus = 'idle';
+  public isHost = false;
+  public roomCode = '';
+  public peerName = '';
+
+  public onStatus: (status: NetStatus, detail: string) => void = () => {};
+  public onMessage: (msg: NetMessage) => void = () => {};
+  public onConnected: () => void = () => {};
+
+  private client: MqttClient | null = null;
+  private myName = '奶龙';
+  private peerSeen = false;
+  private helloTimer: ReturnType<typeof setInterval> | null = null;
+
+  public get connected(): boolean {
+    return this.peerSeen && this.client !== null && this.client.connected;
+  }
+
+  private topic(who: 'host' | 'guest'): string {
+    return `neon-parkour-race/${this.roomCode}/${who}`;
+  }
+
+  public createRoom(name: string): void {
+    this.destroy();
+    this.isHost = true;
+    this.myName = name;
+    this.roomCode = randomCode();
+    this.setStatus('waiting', `房间码 ${this.roomCode}，等待朋友加入…`);
+    this.connect(0);
+  }
+
+  public joinRoom(code: string, name: string): void {
+    this.destroy();
+    this.isHost = false;
+    this.myName = name;
+    this.roomCode = code.trim().toUpperCase();
+    this.setStatus('connecting', '正在连接房间…');
+    this.connect(0);
+  }
+
+  private connect(brokerIndex: number): void {
+    const url = BROKERS[brokerIndex];
+    const client = mqtt.connect(url, {
+      clientId: `neon-${Math.random().toString(36).slice(2, 10)}`,
+      connectTimeout: 8000,
+      reconnectPeriod: 0,
+      clean: true,
+    });
+    this.client = client;
+
+    client.on('connect', () => {
+      const listenTopic = this.topic(this.isHost ? 'guest' : 'host');
+      client.subscribe(listenTopic, { qos: 0 });
+      // Announce ourselves repeatedly until the peer answers, so join
+      // order does not matter.
+      const announce = () => this.send({ type: 'hello', name: this.myName });
+      announce();
+      this.helloTimer = setInterval(() => {
+        if (!this.peerSeen) announce();
+      }, 1500);
+      if (!this.isHost) this.setStatus('connecting', '已进入房间，等待房主…');
+    });
+
+    client.on('message', (_topic, payload) => {
+      let msg: NetMessage;
+      try {
+        msg = JSON.parse(payload.toString()) as NetMessage;
+      } catch {
+        return;
+      }
+      if (msg.type === 'hello') {
+        this.peerName = msg.name;
+        if (!this.peerSeen) {
+          this.peerSeen = true;
+          this.setStatus('connected', '已连接！');
+          this.send({ type: 'hello', name: this.myName });
+          this.onConnected();
+        }
+      } else if (msg.type === 'bye') {
+        this.peerSeen = false;
+        this.setStatus('error', '对方已离开房间');
+        return;
+      }
+      this.onMessage(msg);
+    });
+
+    client.on('error', () => {
+      if (brokerIndex + 1 < BROKERS.length && !this.peerSeen) {
+        client.end(true);
+        this.connect(brokerIndex + 1);
+      } else if (!this.peerSeen) {
+        this.setStatus('error', '连接服务器失败，换个网络再试试');
+      }
+    });
+  }
+
+  public send(msg: NetMessage): void {
+    if (!this.client || !this.client.connected) return;
+    const target = this.topic(this.isHost ? 'host' : 'guest');
+    this.client.publish(target, JSON.stringify(msg), { qos: 0 });
+  }
+
+  private setStatus(status: NetStatus, detail: string): void {
+    this.status = status;
+    this.onStatus(status, detail);
+  }
+
+  public destroy(): void {
+    if (this.helloTimer) clearInterval(this.helloTimer);
+    this.helloTimer = null;
+    if (this.client) {
+      this.send({ type: 'bye' });
+      this.client.end(true);
+    }
+    this.client = null;
+    this.peerSeen = false;
+    this.status = 'idle';
+  }
+}
