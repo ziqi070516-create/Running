@@ -22,8 +22,11 @@ export class Game {
   private readonly touchControls: TouchControls;
 
   private state: GameState = 'menu';
-  private kills = 0;
-  private score = 0;
+  private elapsed = 0;
+  private checkpointIndex = -1; // -1 = start island
+  private starsCollected = 0;
+  private falls = 0;
+  private finished = false;
   private lastTime = performance.now();
   private isFiring = false;
   // Last mouse position for hover-look (pointer-lock fallback, e.g.
@@ -44,14 +47,14 @@ export class Game {
       75,
       window.innerWidth / window.innerHeight,
       0.08,
-      120
+      260
     );
     this.scene.add(this.camera);
 
     this.world = new World(this.scene);
     this.player = new Player(this.camera, this.world.halfSize);
     this.weapon = new Weapon(this.camera, this.scene);
-    this.targets = new TargetManager(this.scene, this.world.halfSize);
+    this.targets = new TargetManager(this.scene);
     this.ui = new UI();
     this.touchControls = new TouchControls({
       onLook: (dx, dy) => {
@@ -84,7 +87,7 @@ export class Game {
       },
     });
 
-    this.targets.init(this.world.colliders, this.player.position);
+    this.resetGame();
     this.syncUI();
     this.ui.showMenu('start');
 
@@ -208,6 +211,9 @@ export class Game {
           this.player.triggerJump();
         }
       }
+      if (e.code === 'KeyT' && !e.repeat) {
+        this.respawnAtCheckpoint(false);
+      }
       if (e.code === 'KeyR') {
         if (this.weapon.startReload()) {
           this.syncUI();
@@ -319,12 +325,51 @@ export class Game {
   }
 
   private resetGame(): void {
-    this.kills = 0;
-    this.score = 0;
-    this.player.reset();
+    this.elapsed = 0;
+    this.checkpointIndex = -1;
+    this.starsCollected = 0;
+    this.falls = 0;
+    this.finished = false;
+    this.world.reset();
+    this.targets.reset();
     this.weapon.reset();
-    this.targets.init(this.world.colliders, this.player.position);
+    this.player.reset();
+    this.player.teleport(this.world.startPos, this.world.startYaw);
     this.syncUI();
+  }
+
+  private respawnAtCheckpoint(penalty: boolean): void {
+    if (penalty) {
+      this.elapsed += 3;
+      this.falls += 1;
+      this.ui.flashDamage();
+      this.ui.showToast('掉下去了！回到检查点，罚时 +3 秒');
+    }
+    if (this.checkpointIndex >= 0) {
+      const cp = this.world.checkpoints[this.checkpointIndex];
+      this.player.teleport(cp.position, cp.yaw);
+    } else {
+      this.player.teleport(this.world.startPos, this.world.startYaw);
+    }
+  }
+
+  private finishRun(): void {
+    this.finished = true;
+    this.state = 'gameover';
+    document.body.classList.remove('playing');
+    this.setCursorHidden(false);
+    this.isFiring = false;
+    this.touchControls.hide();
+    if (document.pointerLockElement) document.exitPointerLock();
+    let best = 0;
+    try {
+      best = Number(localStorage.getItem('parkour-best-time') || 0);
+      if (!best || this.elapsed < best) {
+        best = this.elapsed;
+        localStorage.setItem('parkour-best-time', String(best));
+      }
+    } catch { /* storage unavailable */ }
+    this.ui.showMenu('gameover', this.elapsed, this.starsCollected, best);
   }
 
   private tryShoot(): void {
@@ -341,17 +386,14 @@ export class Game {
 
     if (result.hitTargetMesh) {
       this.ui.flashCrosshair();
-      const outcome = this.targets.handleHit(
-        result.hitTargetMesh,
-        this.world.colliders,
-        this.player.position
-      );
-      if (outcome.hit) {
-        this.score += 25;
-      }
+      const outcome = this.targets.handleHit(result.hitTargetMesh);
       if (outcome.destroyed) {
-        this.kills += 1;
-        this.score += 100;
+        if (outcome.remainingInGate > 0) {
+          this.ui.showToast(`靶子击爆！还剩 ${outcome.remainingInGate} 个升起能量桥`);
+        } else {
+          this.world.activateBridge(outcome.gateId);
+          this.ui.showToast('🌉 能量桥已升起，冲过去！');
+        }
       }
     }
 
@@ -380,7 +422,8 @@ export class Game {
   }
 
   private syncUI(): void {
-    this.ui.updateStats(this.player.hp, this.player.maxHp, this.kills, this.score);
+    this.ui.updateStats(this.elapsed, this.checkpointIndex + 1,
+      this.world.checkpoints.length, this.starsCollected, this.world.stars.length);
     this.ui.updateAmmo(this.weapon.ammo, this.weapon.maxAmmo, this.weapon.isReloading);
   }
 
@@ -391,9 +434,12 @@ export class Game {
     const dt = Math.min(0.05, (now - this.lastTime) / 1000);
     this.lastTime = now;
 
+    // World animates even in the menu so the course looks alive behind it.
+    const carry = this.world.update(dt, this.player.position, this.player.isGrounded);
+    this.targets.update(dt);
+
     if (this.state === 'playing') {
-      // Always poll the joystick; it reads zero when touch controls are
-      // hidden, and this keeps hybrid devices working in either mode.
+      this.elapsed += dt;
       this.player.setTouchMove(
         this.touchControls.moveX,
         this.touchControls.moveY,
@@ -401,37 +447,77 @@ export class Game {
       );
 
       this.applyEdgeTurn(dt);
+      if (carry.lengthSq() > 0) this.player.position.add(carry);
       this.player.update(dt, this.world.colliders);
+      this.updateParkour();
 
-      if (this.isFiring) {
-        this.tryShoot();
-      }
+      if (this.isFiring) this.tryShoot();
 
       const isMoving =
         Math.abs(this.player.velocity.x) > 0.2 || Math.abs(this.player.velocity.z) > 0.2;
-      const reloadDone = this.weapon.update(dt, isMoving && this.player.isGrounded);
-      if (reloadDone) {
-        this.syncUI();
-      }
-
-      const contactDamage = this.targets.update(dt, this.world.colliders, this.player.position);
-      if (contactDamage > 0 && this.player.takeDamage(contactDamage)) {
-        this.ui.flashDamage();
-        this.syncUI();
-        if (this.player.hp <= 0) {
-          this.state = 'gameover';
-          document.body.classList.remove('playing');
-          this.setCursorHidden(false);
-          this.isFiring = false;
-          this.touchControls.hide();
-          if (document.pointerLockElement) {
-            document.exitPointerLock();
-          }
-          this.ui.showMenu('gameover', this.kills, this.score);
-        }
-      }
+      this.weapon.update(dt, isMoving && this.player.isGrounded);
+      this.syncUI();
     }
 
     this.renderer.render(this.scene, this.camera);
   };
+
+  private updateParkour(): void {
+    const pos = this.player.position;
+
+    // Bounce / speed pads.
+    if (this.player.isGrounded) {
+      for (const pad of this.world.bouncePads) {
+        if (Math.hypot(pos.x - pad.x, pos.z - pad.z) < pad.radius &&
+            Math.abs(pos.y - pad.topY) < 0.6) {
+          this.player.bounce(13.5);
+          this.ui.showToast('🌀 弹跳！');
+        }
+      }
+      for (const pad of this.world.speedPads) {
+        if (Math.hypot(pos.x - pad.x, pos.z - pad.z) < pad.radius &&
+            Math.abs(pos.y - pad.topY) < 0.6) {
+          this.player.boost(1.4);
+        }
+      }
+    }
+
+    // Stars.
+    for (const star of this.world.stars) {
+      if (star.taken) continue;
+      const m = star.mesh.position;
+      if (Math.hypot(pos.x - m.x, pos.z - m.z) < 1.25 &&
+          Math.abs(pos.y + 1.0 - m.y) < 1.7) {
+        star.taken = true;
+        star.mesh.visible = false;
+        this.starsCollected += 1;
+        this.ui.showToast(`⭐ 星星 ${this.starsCollected}/${this.world.stars.length}`);
+      }
+    }
+
+    // Checkpoints.
+    this.world.checkpoints.forEach((cp, i) => {
+      if (i <= this.checkpointIndex) return;
+      if (Math.hypot(pos.x - cp.position.x, pos.z - cp.position.z) < 2.2 &&
+          Math.abs(pos.y - cp.position.y) < 2.5) {
+        this.checkpointIndex = i;
+        this.world.markCheckpoint(i);
+        this.ui.showToast(`✅ 检查点 ${i + 1} 已激活`);
+      }
+    });
+
+    // Fell into the lava.
+    if (pos.y < -3) {
+      this.respawnAtCheckpoint(true);
+      return;
+    }
+
+    // Finish ring.
+    const f = this.world.finishPos;
+    if (!this.finished &&
+        Math.hypot(pos.x - f.x, pos.z - f.z) < 2.4 &&
+        Math.abs(pos.y - f.y) < 3) {
+      this.finishRun();
+    }
+  }
 }

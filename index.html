@@ -8,7 +8,7 @@
     />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <title>3D FPS 训练场 MVP</title>
+    <title>霓虹跑酷：靶场冲刺</title>
   </head>
   <body>
     <div id="app">
@@ -22,20 +22,22 @@
         <!-- Top-left stats -->
         <div id="stats-panel" class="hud-card">
           <div class="stat-row">
-            <span class="stat-label">生命值</span>
+            <span class="stat-label">用时</span>
             <div class="hp-bar-track">
               <div id="hp-bar-fill"></div>
             </div>
-            <span id="hp-value" class="stat-value">100</span>
+            <span id="hp-value" class="stat-value">0:00.0</span>
           </div>
           <div class="stat-row">
-            <span class="stat-label">击杀数</span>
-            <span id="kills-value" class="stat-value accent">0</span>
+            <span class="stat-label">检查点</span>
+            <span id="kills-value" class="stat-value accent">0/2</span>
             <span class="stat-divider">|</span>
-            <span class="stat-label">得分</span>
-            <span id="score-value" class="stat-value accent">0</span>
+            <span class="stat-label">星星</span>
+            <span id="score-value" class="stat-value accent">0/7</span>
           </div>
         </div>
+
+        <div id="toast" aria-live="polite"></div>
 
         <!-- Center crosshair -->
         <div id="crosshair" aria-hidden="true">
@@ -80,15 +82,15 @@
       <!-- Start / Pause / Game Over overlay -->
       <div id="menu-overlay">
         <div class="menu-card">
-          <div class="menu-badge">TRAINING RANGE MVP</div>
+          <div class="menu-badge">PARKOUR RANGE</div>
           <h1 id="menu-title">3D 靶场射击训练</h1>
           <p id="menu-subtitle">
             在室内训练场中移动并摧毁红色移动标靶。注意保持距离，避免被近身扣血。
           </p>
 
           <div id="menu-stats" class="menu-stats hidden">
-            <div>最终击杀: <strong id="final-kills">0</strong></div>
-            <div>最终得分: <strong id="final-score">0</strong></div>
+            <div>完成用时: <strong id="final-kills">0</strong></div>
+            <div>收集星星: <strong id="final-score">0</strong></div>
           </div>
 
           <button id="start-btn" type="button">点击开始游戏</button>
@@ -102,6 +104,7 @@
             <div><kbd>左键</kbd> / 开火键 射击</div>
             <div><kbd>R</kbd> / 换弹键 换弹</div>
             <div><kbd>F</kbd> 全屏 / 退出全屏</div>
+            <div><kbd>T</kbd> 回到检查点</div>
           </div>
         </div>
       </div>

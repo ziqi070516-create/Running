@@ -1,208 +1,371 @@
 import * as THREE from 'three';
 
-export interface WorldConfig {
-  halfSize: number;
-  wallHeight: number;
+export interface Checkpoint {
+  position: THREE.Vector3;
+  yaw: number;
+  ring: THREE.Mesh;
+  activated: boolean;
 }
 
+export interface Star {
+  mesh: THREE.Mesh;
+  taken: boolean;
+}
+
+export interface Pad {
+  x: number;
+  z: number;
+  topY: number;
+  radius: number;
+}
+
+interface MovingPlatform {
+  mesh: THREE.Mesh;
+  collider: THREE.Box3;
+  base: THREE.Vector3;
+  axis: 'x' | 'z';
+  amplitude: number;
+  speed: number;
+  phase: number;
+  prevPos: THREE.Vector3;
+}
+
+interface GateBridge {
+  mesh: THREE.Mesh;
+  collider: THREE.Box3;
+  active: boolean;
+}
+
+/**
+ * Neon parkour course floating over lava: hop platforms, ride moving
+ * platforms, walk beams, bounce and speed pads, and shoot target gates
+ * to materialize bridges.
+ */
 export class World {
-  public readonly halfSize = 20;
-  public readonly wallHeight = 5.5;
+  public readonly halfSize = 95;
   public readonly colliders: THREE.Box3[] = [];
   public readonly obstacles: THREE.Object3D[] = [];
+  public readonly checkpoints: Checkpoint[] = [];
+  public readonly stars: Star[] = [];
+  public readonly bouncePads: Pad[] = [];
+  public readonly speedPads: Pad[] = [];
+  public readonly startPos = new THREE.Vector3(0, 0, 19);
+  public readonly startYaw = 0;
+  public readonly finishPos = new THREE.Vector3(-3, 5.6, -81);
 
   private readonly scene: THREE.Scene;
+  private readonly moving: MovingPlatform[] = [];
+  private readonly bridges: GateBridge[] = [];
+  private time = 0;
+
+  private readonly matPlatform = new THREE.MeshStandardMaterial({
+    color: 0x334155, roughness: 0.75, metalness: 0.15,
+  });
+  private readonly matPlatformAlt = new THREE.MeshStandardMaterial({
+    color: 0x475569, roughness: 0.7, metalness: 0.18,
+  });
+  private readonly matEdge = new THREE.MeshStandardMaterial({
+    color: 0x0ea5e9, roughness: 0.4, metalness: 0.3,
+    emissive: 0x0284c7, emissiveIntensity: 0.55,
+  });
+  private readonly matBeam = new THREE.MeshStandardMaterial({
+    color: 0x7c3aed, roughness: 0.6, metalness: 0.2,
+    emissive: 0x4c1d95, emissiveIntensity: 0.35,
+  });
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
     this.setupEnvironment();
     this.setupLighting();
-    this.buildFloor();
-    this.buildWalls();
-    this.buildCoverBoxes();
+    this.buildLava();
+    this.buildCourse();
   }
 
   private setupEnvironment(): void {
-    this.scene.background = new THREE.Color(0x111827);
-    this.scene.fog = new THREE.Fog(0x111827, 22, 58);
+    this.scene.background = new THREE.Color(0x0b1220);
+    this.scene.fog = new THREE.Fog(0x0b1220, 45, 150);
   }
 
   private setupLighting(): void {
-    const ambient = new THREE.AmbientLight(0xffffff, 0.3);
-    this.scene.add(ambient);
-
-    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 0.65);
-    hemi.position.set(0, 20, 0);
+    this.scene.add(new THREE.AmbientLight(0xffffff, 0.35));
+    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x7c2d12, 0.7);
+    hemi.position.set(0, 30, -30);
     this.scene.add(hemi);
-
-    const dirLight = new THREE.DirectionalLight(0xfff7ed, 1.35);
-    dirLight.position.set(14, 24, 10);
-    dirLight.castShadow = true;
-    dirLight.shadow.mapSize.width = 2048;
-    dirLight.shadow.mapSize.height = 2048;
-    dirLight.shadow.camera.near = 1;
-    dirLight.shadow.camera.far = 65;
-
-    const d = 24;
-    dirLight.shadow.camera.left = -d;
-    dirLight.shadow.camera.right = d;
-    dirLight.shadow.camera.top = d;
-    dirLight.shadow.camera.bottom = -d;
-    dirLight.shadow.bias = -0.0005;
-
-    this.scene.add(dirLight);
+    const dir = new THREE.DirectionalLight(0xfff7ed, 1.4);
+    dir.position.set(25, 40, 5);
+    dir.target.position.set(0, 0, -35);
+    dir.castShadow = true;
+    dir.shadow.mapSize.set(2048, 2048);
+    dir.shadow.camera.near = 1;
+    dir.shadow.camera.far = 140;
+    dir.shadow.camera.left = -70;
+    dir.shadow.camera.right = 70;
+    dir.shadow.camera.top = 70;
+    dir.shadow.camera.bottom = -70;
+    dir.shadow.bias = -0.0005;
+    this.scene.add(dir, dir.target);
   }
 
-  private createGridTexture(): THREE.CanvasTexture {
+  private buildLava(): void {
     const canvas = document.createElement('canvas');
-    canvas.width = 512;
-    canvas.height = 512;
+    canvas.width = canvas.height = 256;
     const ctx = canvas.getContext('2d')!;
-
-    ctx.fillStyle = '#242c3a';
-    ctx.fillRect(0, 0, 512, 512);
-
-    // Subtle tile grid
-    ctx.strokeStyle = '#313c4f';
-    ctx.lineWidth = 2;
-    const step = 64;
-    for (let i = 0; i <= 512; i += step) {
+    ctx.fillStyle = '#431407';
+    ctx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 90; i++) {
+      ctx.fillStyle = ['#ea580c', '#f97316', '#facc15', '#9a3412'][i % 4];
+      ctx.globalAlpha = 0.25 + Math.random() * 0.5;
       ctx.beginPath();
-      ctx.moveTo(i, 0);
-      ctx.lineTo(i, 512);
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.moveTo(0, i);
-      ctx.lineTo(512, i);
-      ctx.stroke();
+      ctx.ellipse(Math.random() * 256, Math.random() * 256,
+        12 + Math.random() * 42, 5 + Math.random() * 14, Math.random() * 3, 0, Math.PI * 2);
+      ctx.fill();
     }
-
-    // Outer border accent per tile
-    ctx.strokeStyle = '#3e4c63';
-    ctx.lineWidth = 4;
-    ctx.strokeRect(0, 0, 512, 512);
-
-    const texture = new THREE.CanvasTexture(canvas);
-    texture.wrapS = THREE.RepeatWrapping;
-    texture.wrapT = THREE.RepeatWrapping;
-    texture.repeat.set(10, 10);
-    texture.anisotropy = 8;
-    return texture;
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(16, 16);
+    const lava = new THREE.Mesh(
+      new THREE.PlaneGeometry(260, 260),
+      new THREE.MeshStandardMaterial({
+        map: tex, emissive: 0xea580c, emissiveIntensity: 0.55,
+        emissiveMap: tex, roughness: 1,
+      })
+    );
+    lava.rotation.x = -Math.PI / 2;
+    lava.position.set(0, -4.5, -35);
+    this.scene.add(lava);
   }
 
-  private buildFloor(): void {
-    const size = this.halfSize * 2;
-    const floorGeo = new THREE.PlaneGeometry(size, size);
-    const floorMat = new THREE.MeshStandardMaterial({
-      map: this.createGridTexture(),
-      roughness: 0.85,
-      metalness: 0.08,
-    });
-    const floor = new THREE.Mesh(floorGeo, floorMat);
-    floor.rotation.x = -Math.PI / 2;
-    floor.receiveShadow = true;
-    this.scene.add(floor);
-    this.obstacles.push(floor);
-  }
-
-  private buildWalls(): void {
-    const wallMat = new THREE.MeshStandardMaterial({
-      color: 0x334155,
-      roughness: 0.82,
-      metalness: 0.1,
-    });
-    const trimMat = new THREE.MeshStandardMaterial({
-      color: 0x0ea5e9,
-      roughness: 0.4,
-      metalness: 0.3,
-      emissive: 0x0284c7,
-      emissiveIntensity: 0.25,
-    });
-
-    const thickness = 1;
-    const length = this.halfSize * 2 + thickness * 2;
-    const h = this.wallHeight;
-    const offset = this.halfSize + thickness / 2;
-
-    const wallSpecs: Array<{ w: number; d: number; x: number; z: number; trimW: number; trimD: number }> = [
-      { w: length, d: thickness, x: 0, z: -offset, trimW: length - 2, trimD: 0.08 },
-      { w: length, d: thickness, x: 0, z: offset, trimW: length - 2, trimD: 0.08 },
-      { w: thickness, d: length, x: -offset, z: 0, trimW: 0.08, trimD: length - 2 },
-      { w: thickness, d: length, x: offset, z: 0, trimW: 0.08, trimD: length - 2 },
-    ];
-
-    for (const spec of wallSpecs) {
-      const geo = new THREE.BoxGeometry(spec.w, h, spec.d);
-      const wall = new THREE.Mesh(geo, wallMat);
-      wall.position.set(spec.x, h / 2, spec.z);
-      wall.castShadow = true;
-      wall.receiveShadow = true;
-      this.scene.add(wall);
-      this.obstacles.push(wall);
-      this.colliders.push(new THREE.Box3().setFromObject(wall));
-
-      // Minimalist glowing accent strip along inner wall
-      const trimGeo = new THREE.BoxGeometry(spec.trimW, 0.12, spec.trimD);
-      const trim = new THREE.Mesh(trimGeo, trimMat);
-      const inwardX = spec.x === 0 ? 0 : -Math.sign(spec.x) * (thickness / 2 + 0.02);
-      const inwardZ = spec.z === 0 ? 0 : -Math.sign(spec.z) * (thickness / 2 + 0.02);
-      trim.position.set(spec.x + inwardX, 2.4, spec.z + inwardZ);
-      this.scene.add(trim);
-    }
-  }
-
-  private buildCoverBoxes(): void {
-    const boxMatPrimary = new THREE.MeshStandardMaterial({
-      color: 0x475569,
-      roughness: 0.75,
-      metalness: 0.15,
-    });
-    const boxMatAccent = new THREE.MeshStandardMaterial({
-      color: 0x64748b,
-      roughness: 0.7,
-      metalness: 0.18,
-    });
-    const stripeMat = new THREE.MeshStandardMaterial({
-      color: 0xf59e0b,
-      roughness: 0.5,
-      metalness: 0.2,
-    });
-
-    // Cover layout: [x, z, width, height, depth, useAccent]
-    const boxes: Array<[number, number, number, number, number, boolean]> = [
-      // Low jumpable cover near center
-      [-4.5, -3.5, 2.4, 1.15, 1.4, false],
-      [4.5, -3.5, 2.4, 1.15, 1.4, false],
-      [0, 5.5, 3.2, 1.2, 1.4, true],
-
-      // Medium tactical cover
-      [-8.5, 2.5, 2.2, 2.1, 2.2, true],
-      [8.5, 2.5, 2.2, 2.1, 2.2, true],
-      [0, -9.5, 3.6, 2.0, 1.6, false],
-
-      // Tall pillars in deeper range
-      [-11.5, -10.5, 2.0, 3.4, 2.0, false],
-      [11.5, -10.5, 2.0, 3.4, 2.0, false],
-      [-12.0, 10.5, 2.2, 2.8, 1.8, true],
-      [12.0, 10.5, 2.2, 2.8, 1.8, true],
-    ];
-
-    for (const [x, z, w, h, d, useAccent] of boxes) {
-      const geo = new THREE.BoxGeometry(w, h, d);
-      const mesh = new THREE.Mesh(geo, useAccent ? boxMatAccent : boxMatPrimary);
-      mesh.position.set(x, h / 2, z);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      this.scene.add(mesh);
-      this.obstacles.push(mesh);
-      this.colliders.push(new THREE.Box3().setFromObject(mesh));
-
-      // Top rim stripe for visual clarity
-      const rimGeo = new THREE.BoxGeometry(w + 0.04, 0.08, d + 0.04);
-      const rim = new THREE.Mesh(rimGeo, stripeMat);
-      rim.position.set(x, h - 0.12, z);
+  /** Platform whose walkable top surface is at topY. Returns the mesh. */
+  private addPlatform(
+    x: number, topY: number, z: number, w: number, d: number,
+    mat: THREE.Material = this.matPlatform, edge = true
+  ): THREE.Mesh {
+    const thickness = 0.7;
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, thickness, d), mat);
+    mesh.position.set(x, topY - thickness / 2, z);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    this.scene.add(mesh);
+    this.obstacles.push(mesh);
+    this.colliders.push(new THREE.Box3().setFromObject(mesh));
+    if (edge) {
+      const rim = new THREE.Mesh(
+        new THREE.BoxGeometry(w + 0.06, 0.09, d + 0.06), this.matEdge);
+      rim.position.set(x, topY - 0.05, z);
       this.scene.add(rim);
     }
+    const under = new THREE.Mesh(
+      new THREE.ConeGeometry(Math.min(w, d) * 0.42, 2.4, 4),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.95 }));
+    under.rotation.x = Math.PI;
+    under.rotation.y = Math.PI / 4;
+    under.position.set(x, topY - thickness - 1.2, z);
+    this.scene.add(under);
+    return mesh;
+  }
+
+  private addMovingPlatform(
+    x: number, topY: number, z: number, axis: 'x' | 'z',
+    amplitude: number, speed: number, phase = 0
+  ): void {
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(3.4, 0.7, 3.4),
+      new THREE.MeshStandardMaterial({
+        color: 0x0f766e, roughness: 0.55, metalness: 0.25,
+        emissive: 0x134e4a, emissiveIntensity: 0.5,
+      }));
+    mesh.position.set(x, topY - 0.35, z);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    const rim = new THREE.Mesh(new THREE.BoxGeometry(3.46, 0.09, 3.46), this.matEdge);
+    rim.position.y = 0.3;
+    mesh.add(rim);
+    this.scene.add(mesh);
+    this.obstacles.push(mesh);
+    const collider = new THREE.Box3().setFromObject(mesh);
+    this.colliders.push(collider);
+    this.moving.push({
+      mesh, collider, base: mesh.position.clone(), axis, amplitude, speed, phase,
+      prevPos: mesh.position.clone(),
+    });
+  }
+
+  private addBridge(x: number, topY: number, z: number, w: number, d: number): void {
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(w, 0.6, d),
+      new THREE.MeshStandardMaterial({
+        color: 0x164e63, roughness: 0.4, metalness: 0.3,
+        emissive: 0x0891b2, emissiveIntensity: 0.7, transparent: true, opacity: 0.92,
+      }));
+    mesh.position.set(x, topY - 0.3, z);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.visible = false;
+    this.scene.add(mesh);
+    this.obstacles.push(mesh);
+    this.bridges.push({ mesh, collider: new THREE.Box3().setFromObject(mesh), active: false });
+  }
+
+  public activateBridge(index: number): void {
+    const bridge = this.bridges[index];
+    if (!bridge || bridge.active) return;
+    bridge.active = true;
+    bridge.mesh.visible = true;
+    this.colliders.push(bridge.collider);
+  }
+
+  private addCheckpoint(x: number, topY: number, z: number, yaw: number): void {
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(1.5, 0.09, 10, 36),
+      new THREE.MeshStandardMaterial({
+        color: 0x64748b, emissive: 0x334155, emissiveIntensity: 0.4, roughness: 0.4,
+      }));
+    ring.position.set(x, topY + 1.6, z);
+    this.scene.add(ring);
+    const padMesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.3, 1.3, 0.08, 28),
+      new THREE.MeshStandardMaterial({
+        color: 0x1e3a5f, emissive: 0x2563eb, emissiveIntensity: 0.35, roughness: 0.5,
+      }));
+    padMesh.position.set(x, topY + 0.04, z);
+    this.scene.add(padMesh);
+    this.checkpoints.push({
+      position: new THREE.Vector3(x, topY + 0.1, z), yaw, ring, activated: false,
+    });
+  }
+
+  public markCheckpoint(index: number): void {
+    const cp = this.checkpoints[index];
+    if (!cp) return;
+    cp.activated = true;
+    const mat = cp.ring.material as THREE.MeshStandardMaterial;
+    mat.color.set(0x22c55e);
+    mat.emissive.set(0x16a34a);
+    mat.emissiveIntensity = 0.9;
+  }
+
+  private addStar(x: number, y: number, z: number): void {
+    const mesh = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.42, 0),
+      new THREE.MeshStandardMaterial({
+        color: 0xfacc15, emissive: 0xeab308, emissiveIntensity: 0.85,
+        roughness: 0.25, metalness: 0.5,
+      }));
+    mesh.position.set(x, y, z);
+    mesh.scale.y = 1.5;
+    this.scene.add(mesh);
+    this.stars.push({ mesh, taken: false });
+  }
+
+  private addPad(x: number, topY: number, z: number, kind: 'bounce' | 'speed'): void {
+    const color = kind === 'bounce' ? 0xec4899 : 0xf97316;
+    const mesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.05, 1.15, 0.16, 24),
+      new THREE.MeshStandardMaterial({
+        color, emissive: color, emissiveIntensity: 0.65, roughness: 0.4,
+      }));
+    mesh.position.set(x, topY + 0.08, z);
+    this.scene.add(mesh);
+    const pad = { x, z, topY, radius: 1.15 };
+    (kind === 'bounce' ? this.bouncePads : this.speedPads).push(pad);
+  }
+
+  private buildCourse(): void {
+    this.addPlatform(0, 0, 18, 9, 9);
+    this.addPlatform(-1, 0.4, 10.5, 4, 4, this.matPlatformAlt);
+    this.addPlatform(1.8, 0.9, 6, 3.6, 3.6);
+    this.addStar(1.8, 2.6, 6);
+    this.addPlatform(-1.6, 1.4, 2.2, 3.4, 3.4, this.matPlatformAlt);
+
+    this.addPlatform(0, 1.8, -3.5, 8, 7);
+    this.addCheckpoint(0, 1.8, -2.5, 0);
+    this.addStar(-3, 3.2, -5.5);
+    this.addBridge(0, 1.8, -10.5, 3.4, 7);
+    this.addPlatform(0, 2.0, -16.5, 6, 5, this.matPlatformAlt);
+
+    this.addMovingPlatform(0, 2.2, -22, 'x', 3.2, 0.85);
+    this.addStar(0, 4.0, -22);
+    this.addPlatform(-3.6, 2.6, -26.5, 3.6, 3.6);
+    this.addMovingPlatform(0.5, 3.0, -30.5, 'x', 3.6, 1.05, 2.1);
+
+    this.addPlatform(4.2, 3.2, -35, 1.3, 7, this.matBeam);
+    this.addPlatform(0.5, 3.6, -39.2, 8, 1.3, this.matBeam);
+    this.addStar(0.5, 5.2, -39.2);
+    this.addPlatform(-3.8, 4.0, -43.5, 1.3, 7, this.matBeam);
+
+    this.addPlatform(-3.8, 4.4, -49.5, 7, 6);
+    this.addCheckpoint(-4.5, 4.4, -48.5, 0);
+    this.addPad(-1.2, 4.4, -50.5, 'bounce');
+    this.addPlatform(2, 7.4, -55, 5, 5, this.matPlatformAlt);
+    this.addStar(0.2, 8.6, -53);
+    this.addPlatform(5, 6.6, -59.5, 3.4, 3.4);
+    this.addPlatform(1, 6.0, -63.5, 3.4, 3.4, this.matPlatformAlt);
+    this.addPad(1, 6.0, -63.5, 'speed');
+    this.addPlatform(-3, 5.6, -69.5, 4.6, 4.6);
+    this.addStar(-1, 7.6, -66.5);
+
+    this.addBridge(-3, 5.6, -75.5, 3.4, 7.5);
+    this.addPlatform(-3, 5.6, -82, 9, 8, this.matPlatformAlt);
+    this.addStar(-3, 7.4, -78);
+    const finishRing = new THREE.Mesh(
+      new THREE.TorusGeometry(2.0, 0.13, 12, 44),
+      new THREE.MeshStandardMaterial({
+        color: 0xfacc15, emissive: 0xeab308, emissiveIntensity: 1.0, roughness: 0.3,
+      }));
+    finishRing.position.set(this.finishPos.x, this.finishPos.y + 2.0, this.finishPos.z);
+    finishRing.name = 'finish-ring';
+    this.scene.add(finishRing);
+  }
+
+  public reset(): void {
+    for (const star of this.stars) {
+      star.taken = false;
+      star.mesh.visible = true;
+    }
+    for (const cp of this.checkpoints) {
+      cp.activated = false;
+      const mat = cp.ring.material as THREE.MeshStandardMaterial;
+      mat.color.set(0x64748b);
+      mat.emissive.set(0x334155);
+      mat.emissiveIntensity = 0.4;
+    }
+    for (const bridge of this.bridges) {
+      if (bridge.active) {
+        bridge.active = false;
+        bridge.mesh.visible = false;
+        const i = this.colliders.indexOf(bridge.collider);
+        if (i >= 0) this.colliders.splice(i, 1);
+      }
+    }
+  }
+
+  public update(dt: number, playerPos: THREE.Vector3, playerGrounded: boolean): THREE.Vector3 {
+    this.time += dt;
+    const carry = new THREE.Vector3();
+    for (const mp of this.moving) {
+      mp.prevPos.copy(mp.mesh.position);
+      const offset = Math.sin(this.time * mp.speed + mp.phase) * mp.amplitude;
+      mp.mesh.position.copy(mp.base);
+      mp.mesh.position[mp.axis] += offset;
+      mp.collider.setFromObject(mp.mesh);
+      if (playerGrounded) {
+        const top = mp.mesh.position.y + 0.35;
+        const dx = Math.abs(playerPos.x - mp.mesh.position.x);
+        const dz = Math.abs(playerPos.z - mp.mesh.position.z);
+        if (Math.abs(playerPos.y - top) < 0.25 && dx < 2.0 && dz < 2.0) {
+          carry.subVectors(mp.mesh.position, mp.prevPos);
+        }
+      }
+    }
+    for (const star of this.stars) {
+      if (star.taken) continue;
+      star.mesh.rotation.y += dt * 2.6;
+    }
+    for (const cp of this.checkpoints) {
+      cp.ring.rotation.y += dt * (cp.activated ? 1.6 : 0.5);
+    }
+    const ring = this.scene.getObjectByName('finish-ring');
+    if (ring) ring.rotation.y += dt * 1.2;
+    return carry;
   }
 }

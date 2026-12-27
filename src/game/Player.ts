@@ -2,7 +2,7 @@ import * as THREE from 'three';
 
 export class Player {
   public readonly camera: THREE.PerspectiveCamera;
-  public readonly position = new THREE.Vector3(0, 0, 14);
+  public readonly position = new THREE.Vector3(0, 0, 19);
   public readonly velocity = new THREE.Vector3();
 
   public readonly radius = 0.45;
@@ -28,6 +28,7 @@ export class Player {
   private touchMoveY = 0;
   private touchSprint = false;
   private damageCooldown = 0;
+  private boostTimer = 0;
   // Lets a jump pressed slightly before landing still register.
   private jumpBuffer = 0;
   private readonly mapHalfSize: number;
@@ -100,8 +101,28 @@ export class Player {
     this.jumpBuffer = 0;
   }
 
+  public teleport(pos: THREE.Vector3, yaw: number): void {
+    this.position.copy(pos);
+    this.velocity.set(0, 0, 0);
+    this.yaw = yaw;
+    this.pitch = 0;
+    this.isGrounded = false;
+    this.clearInputs();
+    this.syncCamera();
+  }
+
+  public bounce(power: number): void {
+    this.velocity.y = power;
+    this.isGrounded = false;
+    this.jumpBuffer = 0;
+  }
+
+  public boost(duration: number): void {
+    this.boostTimer = Math.max(this.boostTimer, duration);
+  }
+
   public reset(): void {
-    this.position.set(0, 0, 14);
+    this.position.set(0, 0, 19);
     this.velocity.set(0, 0, 0);
     this.yaw = 0;
     this.pitch = 0;
@@ -144,7 +165,9 @@ export class Player {
 
     const isSprinting =
       this.touchSprint || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
-    const speed = isSprinting ? this.sprintSpeed : this.walkSpeed;
+    if (this.boostTimer > 0) this.boostTimer = Math.max(0, this.boostTimer - dt);
+    const speed = (isSprinting ? this.sprintSpeed : this.walkSpeed) *
+      (this.boostTimer > 0 ? 1.65 : 1);
 
     this.velocity.x = this.moveDir.x * speed;
     this.velocity.z = this.moveDir.z * speed;
@@ -173,8 +196,8 @@ export class Player {
     this.position.y += this.velocity.y * dt;
     this.resolveVertical(colliders, prevY);
 
-    // Safety clamp inside arena bounds
-    const limit = this.mapHalfSize - this.radius;
+    // Safety clamp far outside the course bounds.
+    const limit = this.mapHalfSize;
     this.position.x = Math.max(-limit, Math.min(limit, this.position.x));
     this.position.z = Math.max(-limit, Math.min(limit, this.position.z));
 
@@ -199,6 +222,9 @@ export class Player {
     this.updatePlayerBox();
     for (const box of colliders) {
       if (!this.playerBox.intersectsBox(box)) continue;
+      // Standing on top of (or hanging below) a platform is not a wall.
+      if (this.position.y >= box.max.y - 0.01) continue;
+      if (this.position.y + this.height <= box.min.y + 0.01) continue;
 
       if (axis === 'x') {
         if (this.velocity.x > 0) {
@@ -222,13 +248,7 @@ export class Player {
   private resolveVertical(colliders: THREE.Box3[], prevY: number): void {
     this.isGrounded = false;
 
-    if (this.position.y <= 0.001 && this.velocity.y <= 0) {
-      this.position.y = 0;
-      this.velocity.y = 0;
-      this.isGrounded = true;
-      return;
-    }
-
+    // No global floor: platforms are the only ground, lava is below.
     this.updatePlayerBox();
     for (const box of colliders) {
       if (!this.playerBox.intersectsBox(box)) continue;
