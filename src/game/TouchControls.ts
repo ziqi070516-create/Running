@@ -5,6 +5,7 @@ export interface TouchCallbacks {
   onJump: () => void;
   onReload: () => void;
   onPause: () => void;
+  onSwitch: () => void;
 }
 
 export class TouchControls {
@@ -22,6 +23,7 @@ export class TouchControls {
   private readonly btnJump = document.getElementById('btn-jump') as HTMLButtonElement;
   private readonly btnReload = document.getElementById('btn-reload') as HTMLButtonElement;
   private readonly btnPause = document.getElementById('btn-pause') as HTMLButtonElement;
+  private readonly btnSwitch = document.getElementById('btn-switch') as HTMLButtonElement;
 
   private readonly callbacks: TouchCallbacks;
   private readonly maxRadius = 42;
@@ -205,6 +207,15 @@ export class TouchControls {
     this.btnPause.addEventListener('click', (e) => {
       e.preventDefault();
       this.callbacks.onPause();
+    });
+
+    this.btnSwitch.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      this.callbacks.onSwitch();
+    }, { passive: false });
+    this.btnSwitch.addEventListener('click', (e) => {
+      e.preventDefault();
+      this.callbacks.onSwitch();
     });
   }
 

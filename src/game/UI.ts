@@ -47,8 +47,8 @@ export class UI {
   }
 
   public updateAmmo(current: number, max: number, isReloading: boolean): void {
-    this.ammoCurrent.textContent = String(current);
-    this.ammoMax.textContent = String(max);
+    this.ammoCurrent.textContent = current < 0 ? '∞' : String(current);
+    this.ammoMax.textContent = max < 0 ? '∞' : String(max);
     this.ammoCurrent.classList.toggle('low', current <= 8);
     this.ammoPanel.classList.toggle('reloading', isReloading);
   }

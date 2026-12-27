@@ -24,17 +24,29 @@ export class TargetManager {
   private readonly scene: THREE.Scene;
   private time = 0;
 
-  constructor(scene: THREE.Scene) {
+  constructor(scene: THREE.Scene, level = 1) {
     this.scene = scene;
-    // Gate 0: three targets over the first lava gap.
-    this.addTarget(-4.2, 4.2, -9.5, 0);
-    this.addTarget(0, 5.6, -11.5, 0);
-    this.addTarget(4.2, 4.2, -9.5, 0);
-    // Gate 1: four targets guarding the finish bridge, drifting.
-    this.addTarget(-7, 8.2, -74, 1);
-    this.addTarget(-3, 9.4, -76.5, 1);
-    this.addTarget(1, 8.2, -74, 1);
-    this.addTarget(-3, 7.2, -72.5, 1);
+    if (level === 2) {
+      // One gate of three targets before the bridge at z=-53.
+      this.addTarget(-6.5, 9.2, -52, 0);
+      this.addTarget(-3, 10.4, -54.5, 0);
+      this.addTarget(0.5, 9.2, -52, 0);
+    } else if (level === 3) {
+      // One gate of five drifting targets before the bridge at z=-33.5.
+      this.addTarget(-5, 8.2, -32.5, 0);
+      this.addTarget(-2.5, 9.4, -34.5, 0);
+      this.addTarget(0, 8.2, -32.5, 0);
+      this.addTarget(2.5, 9.4, -34.5, 0);
+      this.addTarget(5, 8.2, -32.5, 0);
+    } else {
+      this.addTarget(-4.2, 4.2, -9.5, 0);
+      this.addTarget(0, 5.6, -11.5, 0);
+      this.addTarget(4.2, 4.2, -9.5, 0);
+      this.addTarget(-7, 8.2, -74, 1);
+      this.addTarget(-3, 9.4, -76.5, 1);
+      this.addTarget(1, 8.2, -74, 1);
+      this.addTarget(-3, 7.2, -72.5, 1);
+    }
   }
 
   private addTarget(x: number, y: number, z: number, gateId: number): void {
@@ -101,7 +113,7 @@ export class TargetManager {
       if (!t.alive) continue;
       t.mesh.rotation.y += dt * 1.4;
       t.mesh.position.y = t.basePos.y + Math.sin(this.time * 2.2 + t.bobPhase) * 0.35;
-      if (t.gateId === 1) {
+      if (t.gateId === 1 || this.targets.length >= 5) {
         t.mesh.position.x = t.basePos.x + Math.sin(this.time * 0.9 + t.bobPhase) * 1.1;
       }
     }

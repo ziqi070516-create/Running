@@ -11,13 +11,13 @@ type GameState = 'menu' | 'playing' | 'paused' | 'gameover';
 export class Game {
   private readonly canvas: HTMLCanvasElement;
   private readonly renderer: THREE.WebGLRenderer;
-  private readonly scene: THREE.Scene;
+  private scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
 
-  private readonly world: World;
+  private world: World;
   private readonly player: Player;
   private readonly weapon: Weapon;
-  private readonly targets: TargetManager;
+  private targets: TargetManager;
   private readonly ui: UI;
   private readonly touchControls: TouchControls;
 
@@ -27,6 +27,8 @@ export class Game {
   private starsCollected = 0;
   private falls = 0;
   private finished = false;
+  private level = 1;
+  private portalCooldown = 0;
   private lastTime = performance.now();
   private isFiring = false;
   // Last mouse position for hover-look (pointer-lock fallback, e.g.
@@ -85,6 +87,9 @@ export class Game {
           this.pauseGame();
         }
       },
+      onSwitch: () => {
+        if (this.state === 'playing') this.switchWeapon(this.weapon.currentIndex + 1);
+      },
     });
 
     this.resetGame();
@@ -129,7 +134,7 @@ export class Game {
     });
 
     document.addEventListener('pointerlockerror', () => {
-      if (this.state === 'menu' || this.state === 'paused') {
+      if (this.state === 'menu' || this.state === 'paused' || this.state === 'gameover') {
         this.enterPlayingState(true);
       }
     });
@@ -195,7 +200,34 @@ export class Game {
         });
       }
     }
+    document.querySelectorAll('.level-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        (btn as HTMLButtonElement).blur();
+        this.loadLevel(Number((btn as HTMLElement).dataset.level) || 1);
+      });
+    });
+    document.querySelectorAll('.weapon-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        (btn as HTMLButtonElement).blur();
+        this.switchWeapon(Number((btn as HTMLElement).dataset.weapon) || 0);
+      });
+    });
+    const nextBtn = document.getElementById('btn-next-level');
+    nextBtn?.addEventListener('click', () => {
+      (nextBtn as HTMLButtonElement).blur();
+      if (this.level < 3) this.loadLevel(this.level + 1);
+    });
+    window.addEventListener('wheel', (e) => {
+      if (this.state === 'playing') {
+        this.switchWeapon(this.weapon.currentIndex + (e.deltaY > 0 ? 1 : -1));
+      }
+    }, { passive: true });
     window.addEventListener('keydown', (e) => {
+      if (this.state === 'playing' && !e.repeat) {
+        const digit = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'].indexOf(e.code);
+        if (digit >= 0) this.switchWeapon(digit);
+        if (e.code === 'KeyQ') this.switchWeapon(this.weapon.currentIndex + 1);
+      }
       if (e.code === 'KeyF' && !e.repeat) {
         this.toggleFullscreen();
       }
@@ -256,7 +288,7 @@ export class Game {
 
   private requestPointerLockOrTouch(): void {
     if (typeof this.canvas.requestPointerLock !== 'function') {
-      if (this.state === 'menu' || this.state === 'paused') {
+      if (this.state === 'menu' || this.state === 'paused' || this.state === 'gameover') {
         this.enterPlayingState(true);
       }
       return;
@@ -267,7 +299,7 @@ export class Game {
         | undefined;
       if (maybePromise && typeof maybePromise.catch === 'function') {
         maybePromise.catch(() => {
-          if (this.state === 'menu' || this.state === 'paused') {
+          if (this.state === 'menu' || this.state === 'paused' || this.state === 'gameover') {
             this.enterPlayingState(true);
           }
         });
@@ -283,7 +315,7 @@ export class Game {
         }
       }, 350);
     } catch {
-      if (this.state === 'menu' || this.state === 'paused') {
+      if (this.state === 'menu' || this.state === 'paused' || this.state === 'gameover') {
         this.enterPlayingState(true);
       }
     }
@@ -324,7 +356,38 @@ export class Game {
     }
   }
 
+  private loadLevel(level: number): void {
+    this.level = level;
+    this.scene = new THREE.Scene();
+    this.scene.add(this.camera);
+    this.world = new World(this.scene, level);
+    this.targets = new TargetManager(this.scene, level);
+    this.weapon.setScene(this.scene);
+    document.querySelectorAll('.level-btn').forEach((btn) => {
+      btn.classList.toggle('active', Number((btn as HTMLElement).dataset.level) === level);
+    });
+    const nextBtn = document.getElementById('btn-next-level');
+    if (nextBtn) nextBtn.classList.add('hidden');
+    this.resetGame();
+    this.ui.showMenu('start');
+    this.ui.showToast(level === 1 ? '第 1 关：熔岩浮岛' :
+      level === 2 ? '第 2 关：闪烁平台 + 传送门' : '第 3 关：狂风 + 低重力');
+  }
+
+  private switchWeapon(index: number): void {
+    if (this.weapon.switchTo(index)) {
+      this.player.speedMultiplier = this.weapon.spec.speedMultiplier;
+      document.querySelectorAll('.weapon-btn').forEach((btn) => {
+        btn.classList.toggle('active',
+          Number((btn as HTMLElement).dataset.weapon) === this.weapon.currentIndex);
+      });
+      this.ui.showToast(this.weapon.spec.name);
+      this.syncUI();
+    }
+  }
+
   private resetGame(): void {
+    this.state = 'menu';
     this.elapsed = 0;
     this.checkpointIndex = -1;
     this.starsCollected = 0;
@@ -363,13 +426,18 @@ export class Game {
     if (document.pointerLockElement) document.exitPointerLock();
     let best = 0;
     try {
-      best = Number(localStorage.getItem('parkour-best-time') || 0);
+      best = Number(localStorage.getItem(`parkour-best-time-${this.level}`) || 0);
       if (!best || this.elapsed < best) {
         best = this.elapsed;
-        localStorage.setItem('parkour-best-time', String(best));
+        localStorage.setItem(`parkour-best-time-${this.level}`, String(best));
       }
     } catch { /* storage unavailable */ }
     this.ui.showMenu('gameover', this.elapsed, this.starsCollected, best);
+    const nextBtn = document.getElementById('btn-next-level');
+    if (nextBtn) {
+      nextBtn.classList.toggle('hidden', this.level >= 3);
+      nextBtn.textContent = `▶ 下一关（第 ${this.level + 1} 关）`;
+    }
   }
 
   private tryShoot(): void {
@@ -384,10 +452,11 @@ export class Game {
       return;
     }
 
-    if (result.hitTargetMesh) {
+    if (result.hitTargetMeshes.length > 0) {
       this.ui.flashCrosshair();
-      const outcome = this.targets.handleHit(result.hitTargetMesh);
-      if (outcome.destroyed) {
+      for (const mesh of result.hitTargetMeshes) {
+        const outcome = this.targets.handleHit(mesh);
+        if (!outcome.destroyed) continue;
         if (outcome.remainingInGate > 0) {
           this.ui.showToast(`靶子击爆！还剩 ${outcome.remainingInGate} 个升起能量桥`);
         } else {
@@ -425,6 +494,8 @@ export class Game {
     this.ui.updateStats(this.elapsed, this.checkpointIndex + 1,
       this.world.checkpoints.length, this.starsCollected, this.world.stars.length);
     this.ui.updateAmmo(this.weapon.ammo, this.weapon.maxAmmo, this.weapon.isReloading);
+    const weaponName = document.getElementById('weapon-name');
+    if (weaponName) weaponName.textContent = this.weapon.spec.name;
   }
 
   private loop = (): void => {
@@ -464,6 +535,33 @@ export class Game {
 
   private updateParkour(): void {
     const pos = this.player.position;
+    const dt = 1 / 60;
+
+    // Portals.
+    if (this.portalCooldown > 0) this.portalCooldown -= dt;
+    if (this.portalCooldown <= 0) {
+      for (const portal of this.world.portals) {
+        if (Math.hypot(pos.x - portal.position.x, pos.z - portal.position.z) < 1.5 &&
+            Math.abs(pos.y - portal.position.y) < 2.6) {
+          this.player.teleport(portal.exit, portal.exitYaw);
+          this.portalCooldown = 1.2;
+          this.ui.showToast('🌀 传送！');
+          return;
+        }
+      }
+    }
+
+    // Wind gusts and low gravity zones.
+    let inLowGrav = false;
+    for (const zone of this.world.lowGravZones) {
+      if (zone.containsPoint(pos)) inLowGrav = true;
+    }
+    const wasLowGrav = this.player.gravityScale < 1;
+    this.player.gravityScale = inLowGrav ? 0.32 : 1;
+    if (inLowGrav && !wasLowGrav) this.ui.showToast('🌙 低重力区域，跳得更远！');
+    for (const zone of this.world.windZones) {
+      if (zone.box.containsPoint(pos)) this.player.applyWind(zone.force, dt);
+    }
 
     // Bounce / speed pads.
     if (this.player.isGrounded) {

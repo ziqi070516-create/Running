@@ -29,6 +29,9 @@ export class Player {
   private touchSprint = false;
   private damageCooldown = 0;
   private boostTimer = 0;
+  public gravityScale = 1;
+  public speedMultiplier = 1;
+  private windVelocity = new THREE.Vector3();
   // Lets a jump pressed slightly before landing still register.
   private jumpBuffer = 0;
   private readonly mapHalfSize: number;
@@ -88,7 +91,7 @@ export class Player {
   }
 
   private doJump(): void {
-    this.velocity.y = this.jumpSpeed;
+    this.velocity.y = this.jumpSpeed * (this.gravityScale < 1 ? 0.82 : 1);
     this.isGrounded = false;
     this.jumpBuffer = 0;
   }
@@ -115,6 +118,11 @@ export class Player {
     this.velocity.y = power;
     this.isGrounded = false;
     this.jumpBuffer = 0;
+  }
+
+  public applyWind(force: THREE.Vector3, dt: number): void {
+    this.windVelocity.addScaledVector(force, dt);
+    this.windVelocity.multiplyScalar(Math.max(0, 1 - dt * 1.6));
   }
 
   public boost(duration: number): void {
@@ -167,10 +175,11 @@ export class Player {
       this.touchSprint || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
     if (this.boostTimer > 0) this.boostTimer = Math.max(0, this.boostTimer - dt);
     const speed = (isSprinting ? this.sprintSpeed : this.walkSpeed) *
-      (this.boostTimer > 0 ? 1.65 : 1);
+      (this.boostTimer > 0 ? 1.65 : 1) * this.speedMultiplier;
 
-    this.velocity.x = this.moveDir.x * speed;
-    this.velocity.z = this.moveDir.z * speed;
+    this.velocity.x = this.moveDir.x * speed + this.windVelocity.x;
+    this.velocity.z = this.moveDir.z * speed + this.windVelocity.z;
+    this.windVelocity.multiplyScalar(Math.max(0, 1 - dt * 2.2));
 
     // Jump (held Space, or a jump buffered just before landing)
     if (this.jumpBuffer > 0) {
@@ -181,7 +190,7 @@ export class Player {
     }
 
     // Gravity
-    this.velocity.y -= this.gravity * dt;
+    this.velocity.y -= this.gravity * this.gravityScale * dt;
 
     // Move & resolve X
     this.position.x += this.velocity.x * dt;

@@ -30,6 +30,25 @@ interface MovingPlatform {
   prevPos: THREE.Vector3;
 }
 
+export interface Portal {
+  position: THREE.Vector3;
+  exit: THREE.Vector3;
+  exitYaw: number;
+  ring: THREE.Mesh;
+}
+
+export interface Zone {
+  box: THREE.Box3;
+  force: THREE.Vector3;
+}
+
+interface BlinkPlatform {
+  mesh: THREE.Mesh;
+  collider: THREE.Box3;
+  offset: number;
+  solid: boolean;
+}
+
 interface GateBridge {
   mesh: THREE.Mesh;
   collider: THREE.Box3;
@@ -49,12 +68,17 @@ export class World {
   public readonly stars: Star[] = [];
   public readonly bouncePads: Pad[] = [];
   public readonly speedPads: Pad[] = [];
+  public readonly portals: Portal[] = [];
+  public readonly windZones: Zone[] = [];
+  public readonly lowGravZones: THREE.Box3[] = [];
+  public readonly level: number;
   public readonly startPos = new THREE.Vector3(0, 0, 19);
   public readonly startYaw = 0;
   public readonly finishPos = new THREE.Vector3(-3, 5.6, -81);
 
   private readonly scene: THREE.Scene;
   private readonly moving: MovingPlatform[] = [];
+  private readonly blinking: BlinkPlatform[] = [];
   private readonly bridges: GateBridge[] = [];
   private time = 0;
 
@@ -73,17 +97,21 @@ export class World {
     emissive: 0x4c1d95, emissiveIntensity: 0.35,
   });
 
-  constructor(scene: THREE.Scene) {
+  constructor(scene: THREE.Scene, level = 1) {
     this.scene = scene;
+    this.level = level;
     this.setupEnvironment();
     this.setupLighting();
     this.buildLava();
-    this.buildCourse();
+    if (this.level === 2) this.buildCourse2();
+    else if (this.level === 3) this.buildCourse3();
+    else this.buildCourse();
   }
 
   private setupEnvironment(): void {
-    this.scene.background = new THREE.Color(0x0b1220);
-    this.scene.fog = new THREE.Fog(0x0b1220, 45, 150);
+    const bg = this.level === 2 ? 0x160b2e : this.level === 3 ? 0x04202b : 0x0b1220;
+    this.scene.background = new THREE.Color(bg);
+    this.scene.fog = new THREE.Fog(bg, 45, 150);
   }
 
   private setupLighting(): void {
@@ -270,6 +298,156 @@ export class World {
     (kind === 'bounce' ? this.bouncePads : this.speedPads).push(pad);
   }
 
+  private addBlinkPlatform(x: number, topY: number, z: number, offset: number): void {
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(3.4, 0.6, 3.4),
+      new THREE.MeshStandardMaterial({
+        color: 0xa855f7, roughness: 0.4, metalness: 0.2,
+        emissive: 0x7e22ce, emissiveIntensity: 0.7, transparent: true, opacity: 1,
+      }));
+    mesh.position.set(x, topY - 0.3, z);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    this.scene.add(mesh);
+    this.obstacles.push(mesh);
+    const collider = new THREE.Box3().setFromObject(mesh);
+    this.colliders.push(collider);
+    this.blinking.push({ mesh, collider, offset, solid: true });
+  }
+
+  private addPortal(x: number, topY: number, z: number,
+                    exit: THREE.Vector3, exitYaw: number): void {
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(1.4, 0.11, 12, 40),
+      new THREE.MeshStandardMaterial({
+        color: 0x22d3ee, emissive: 0x06b6d4, emissiveIntensity: 1.1, roughness: 0.3,
+      }));
+    ring.position.set(x, topY + 1.6, z);
+    this.scene.add(ring);
+    const disc = new THREE.Mesh(
+      new THREE.CircleGeometry(1.3, 32),
+      new THREE.MeshBasicMaterial({ color: 0x164e63, transparent: true, opacity: 0.55, side: THREE.DoubleSide }));
+    disc.position.copy(ring.position);
+    this.scene.add(disc);
+    this.portals.push({ position: new THREE.Vector3(x, topY, z), exit, exitYaw, ring });
+  }
+
+  private addWindZone(cx: number, cy: number, cz: number,
+                      sx: number, sy: number, sz: number, force: THREE.Vector3): void {
+    this.windZones.push({
+      box: new THREE.Box3(
+        new THREE.Vector3(cx - sx / 2, cy - sy / 2, cz - sz / 2),
+        new THREE.Vector3(cx + sx / 2, cy + sy / 2, cz + sz / 2)),
+      force,
+    });
+    // Visible gust streaks.
+    const mat = new THREE.MeshBasicMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.35 });
+    for (let i = 0; i < 14; i++) {
+      const streak = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.04, 0.04), mat);
+      streak.position.set(
+        cx + (Math.random() - 0.5) * sx,
+        cy + (Math.random() - 0.5) * sy * 0.7,
+        cz + (Math.random() - 0.5) * sz);
+      if (Math.abs(force.z) > Math.abs(force.x)) streak.rotation.y = Math.PI / 2;
+      streak.name = 'wind-streak';
+      this.scene.add(streak);
+    }
+  }
+
+  private addLowGravZone(cx: number, cy: number, cz: number,
+                         sx: number, sy: number, sz: number): void {
+    this.lowGravZones.push(new THREE.Box3(
+      new THREE.Vector3(cx - sx / 2, cy - sy / 2, cz - sz / 2),
+      new THREE.Vector3(cx + sx / 2, cy + sy / 2, cz + sz / 2)));
+    const bubble = new THREE.Mesh(
+      new THREE.SphereGeometry(Math.max(sx, sz) * 0.42, 24, 16),
+      new THREE.MeshBasicMaterial({
+        color: 0x67e8f9, transparent: true, opacity: 0.07, side: THREE.DoubleSide,
+        depthWrite: false,
+      }));
+    bubble.position.set(cx, cy, cz);
+    this.scene.add(bubble);
+  }
+
+  private addFinishRing(): void {
+    const finishRing = new THREE.Mesh(
+      new THREE.TorusGeometry(2.0, 0.13, 12, 44),
+      new THREE.MeshStandardMaterial({
+        color: 0xfacc15, emissive: 0xeab308, emissiveIntensity: 1.0, roughness: 0.3,
+      }));
+    finishRing.position.set(this.finishPos.x, this.finishPos.y + 2.0, this.finishPos.z);
+    finishRing.name = 'finish-ring';
+    this.scene.add(finishRing);
+  }
+
+  /** Level 2: blinking platforms + portals. */
+  private buildCourse2(): void {
+    this.finishPos.set(3, 6.4, -82);
+    this.addPlatform(0, 0, 18, 9, 9);
+    this.addPlatform(2, 0.5, 11, 3.6, 3.6, this.matPlatformAlt);
+    this.addBlinkPlatform(-1, 1.0, 6, 0);
+    this.addBlinkPlatform(2, 1.5, 1, 1.2);
+    this.addStar(2, 3.2, 1);
+    this.addBlinkPlatform(-1.5, 2.0, -4, 2.4);
+    this.addPlatform(0, 2.4, -9.5, 7, 6);
+    this.addCheckpoint(0, 2.4, -8.5, 0);
+    this.addPortal(0, 2.4, -11.5, new THREE.Vector3(6, 8.2, -30), 0);
+    this.addStar(-2.5, 4.2, -11);
+    // High island reached by portal.
+    this.addPlatform(6, 8.0, -31, 6, 6, this.matPlatformAlt);
+    this.addStar(6, 9.8, -31);
+    this.addPlatform(1, 7.4, -36.5, 3.4, 3.4);
+    this.addMovingPlatform(-3, 6.8, -41, 'x', 3.4, 1.0);
+    this.addPlatform(-3, 6.4, -46.5, 7, 6);
+    this.addCheckpoint(-4, 6.4, -45.5, 0);
+    this.addBridge(-3, 6.4, -53, 3.4, 7);
+    this.addPlatform(-3, 6.6, -59, 6, 5, this.matPlatformAlt);
+    this.addPad(-3, 6.6, -60, 'bounce');
+    this.addPlatform(2, 10.2, -65, 4.6, 4.6);
+    this.addStar(0, 11.4, -62.5);
+    this.addBlinkPlatform(4.5, 9.4, -70, 0.6);
+    this.addBlinkPlatform(1, 8.6, -74.5, 1.8);
+    this.addPlatform(3, 6.4, -82, 9, 8, this.matPlatformAlt);
+    this.addStar(3, 8.2, -78);
+    this.addFinishRing();
+  }
+
+  /** Level 3: wind gusts + low gravity + everything mixed. */
+  private buildCourse3(): void {
+    this.finishPos.set(0, 7.0, -82);
+    this.addPlatform(0, 0, 18, 9, 9);
+    this.addPlatform(0, 0.4, 11.5, 3, 6, this.matBeam);
+    // Wind bridge: gust pushes you sideways, compensate or fall.
+    this.addPlatform(0, 0.8, 3, 2.2, 10, this.matPlatformAlt);
+    this.addWindZone(0, 2.5, 3, 10, 6, 11, new THREE.Vector3(7, 0, 0));
+    this.addStar(0, 2.6, 3);
+    this.addPlatform(0, 1.2, -4.5, 7, 6);
+    this.addCheckpoint(0, 1.2, -3.5, 0);
+    // Low-gravity moon hops: huge floaty jumps.
+    this.addLowGravZone(0, 5, -16, 22, 16, 22);
+    this.addPlatform(-3, 1.8, -10.5, 3.4, 3.4);
+    this.addPlatform(3, 3.2, -16, 3.4, 3.4, this.matPlatformAlt);
+    this.addStar(0, 5.5, -13.5);
+    this.addPlatform(-2, 4.6, -21.5, 3.4, 3.4);
+    this.addPlatform(0, 5.2, -27, 7, 6);
+    this.addCheckpoint(0, 5.2, -26, 0);
+    this.addBridge(0, 5.2, -33.5, 3.4, 7);
+    this.addPlatform(0, 5.4, -39.5, 6, 5, this.matPlatformAlt);
+    this.addMovingPlatform(0, 5.8, -45, 'x', 4, 1.25);
+    this.addBlinkPlatform(-4, 6.2, -50, 0);
+    this.addBlinkPlatform(0, 6.6, -54.5, 1.2);
+    this.addStar(0, 8.4, -54.5);
+    this.addBlinkPlatform(4, 7.0, -59, 2.4);
+    this.addPlatform(4, 7.2, -64, 6, 5);
+    this.addPad(4, 7.2, -65, 'speed');
+    this.addWindZone(2, 9, -70, 14, 7, 10, new THREE.Vector3(-6, 0, -4));
+    this.addPlatform(0, 7.0, -72.5, 4.6, 4.6, this.matPlatformAlt);
+    this.addStar(2, 9.2, -69);
+    this.addPlatform(0, 7.0, -82, 9, 8, this.matPlatformAlt);
+    this.addStar(0, 8.8, -77.5);
+    this.addFinishRing();
+  }
+
   private buildCourse(): void {
     this.addPlatform(0, 0, 18, 9, 9);
     this.addPlatform(-1, 0.4, 10.5, 4, 4, this.matPlatformAlt);
@@ -357,6 +535,52 @@ export class World {
         }
       }
     }
+    for (const bp of this.blinking) {
+      const cycle = (this.time + bp.offset) % 3.6;
+      const solid = cycle < 2.3;
+      const mat = bp.mesh.material as THREE.MeshStandardMaterial;
+      mat.opacity = solid ? 1 : 0.22;
+      mat.emissiveIntensity = cycle > 1.9 && cycle < 2.3
+        ? (Math.sin(this.time * 24) > 0 ? 1.6 : 0.3) : 0.7;
+      if (solid !== bp.solid) {
+        bp.solid = solid;
+        if (solid) this.colliders.push(bp.collider);
+        else {
+          const i = this.colliders.indexOf(bp.collider);
+          if (i >= 0) this.colliders.splice(i, 1);
+        }
+      }
+    }
+    for (const portal of this.portals) portal.ring.rotation.y += dt * 2.2;
+    this.scene.traverse((obj) => {
+      if (obj.name === 'wind-streak') {
+        obj.position.x += dt * 6;
+        if (obj.position.x > 14) obj.position.x = -14;
+      }
+    });
+    for (const bp of this.blinking) {
+      const cycle = (this.time + bp.offset) % 3.6;
+      const solid = cycle < 2.3;
+      const mat = bp.mesh.material as THREE.MeshStandardMaterial;
+      mat.opacity = solid ? 1 : 0.22;
+      mat.emissiveIntensity = cycle > 1.9 && cycle < 2.3
+        ? (Math.sin(this.time * 24) > 0 ? 1.6 : 0.3) : 0.7;
+      if (solid !== bp.solid) {
+        bp.solid = solid;
+        if (solid) this.colliders.push(bp.collider);
+        else {
+          const i = this.colliders.indexOf(bp.collider);
+          if (i >= 0) this.colliders.splice(i, 1);
+        }
+      }
+    }
+    for (const portal of this.portals) portal.ring.rotation.y += dt * 2.2;
+    this.scene.traverse((obj) => {
+      if (obj.name === 'wind-streak') {
+        obj.position.x += dt * 6;
+        if (obj.position.x > 14) obj.position.x = -14;
+      }
+    });
     for (const star of this.stars) {
       if (star.taken) continue;
       star.mesh.rotation.y += dt * 2.6;

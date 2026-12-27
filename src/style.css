@@ -550,3 +550,43 @@ kbd {
   opacity: 1;
   transform: translate(-50%, 0);
 }
+
+
+#btn-next-level {
+  width: 100%;
+  margin-top: 10px;
+  padding: 13px 20px;
+  border: none;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #22c55e, #15803d);
+  color: #fff;
+  font-size: 16px;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 10px 25px rgba(34, 197, 94, 0.35);
+}
+#btn-next-level.hidden { display: none; }
+
+#level-select, #weapon-select {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+.level-btn, .weapon-btn {
+  flex: 1;
+  padding: 9px 4px;
+  border-radius: 10px;
+  border: 1px solid var(--border-glass);
+  background: rgba(15, 23, 42, 0.55);
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  line-height: 1.35;
+}
+.level-btn small { font-size: 11px; font-weight: 500; }
+.level-btn.active, .weapon-btn.active {
+  color: #fff;
+  border-color: #38bdf8;
+  background: rgba(14, 165, 233, 0.28);
+}
