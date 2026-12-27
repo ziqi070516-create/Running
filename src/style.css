@@ -701,3 +701,86 @@ html, body {
   #joystick-zone { bottom: max(90px, env(safe-area-inset-bottom)); }
   #touch-actions { bottom: max(90px, env(safe-area-inset-bottom)); }
 }
+
+/* ===== Mobile action buttons: right-thumb arc layout ===== */
+#touch-actions {
+  display: block;
+  width: 240px;
+  height: 240px;
+  right: max(14px, env(safe-area-inset-right));
+  bottom: max(14px, env(safe-area-inset-bottom));
+}
+#touch-actions .touch-btn {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 0;
+  line-height: 1.1;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.btn-icon { font-size: 20px; line-height: 1; }
+.btn-label { font-size: 11px; font-weight: 800; letter-spacing: 0.08em; }
+
+/* Fire: biggest, bottom-right corner under the thumb */
+#btn-fire {
+  right: 0; bottom: 0;
+  width: 96px; height: 96px;
+  background: radial-gradient(circle at 35% 30%, rgba(248,113,113,0.85), rgba(185,28,28,0.72));
+  border: 2px solid rgba(254,202,202,0.85);
+}
+#btn-fire .btn-icon { font-size: 27px; }
+#btn-fire .btn-label { font-size: 13px; }
+
+/* Jump: large, just above-left of fire */
+#btn-jump {
+  right: 104px; bottom: 6px;
+  width: 76px; height: 76px;
+  background: radial-gradient(circle at 35% 30%, rgba(74,222,128,0.8), rgba(21,128,61,0.68));
+  border: 2px solid rgba(187,247,208,0.8);
+  color: #fff;
+}
+#btn-jump .btn-icon { font-size: 23px; }
+
+/* Grapple / switch / reload: smaller arc above */
+#btn-grapple, #btn-switch, #btn-reload {
+  width: 58px; height: 58px;
+  color: #fff;
+}
+#btn-grapple {
+  right: 8px; bottom: 108px;
+  background: radial-gradient(circle at 35% 30%, rgba(250,204,21,0.82), rgba(180,83,9,0.68));
+  border: 2px solid rgba(254,240,138,0.85);
+}
+#btn-switch {
+  right: 78px; bottom: 92px;
+  background: radial-gradient(circle at 35% 30%, rgba(96,165,250,0.8), rgba(29,78,216,0.66));
+  border: 2px solid rgba(191,219,254,0.85);
+}
+#btn-reload {
+  right: 140px; bottom: 92px;
+  background: radial-gradient(circle at 35% 30%, rgba(192,132,252,0.8), rgba(126,34,206,0.66));
+  border: 2px solid rgba(233,213,255,0.85);
+}
+#touch-actions .touch-btn:active,
+#touch-actions .touch-btn.active {
+  transform: scale(0.92);
+  filter: brightness(1.25);
+}
+
+/* Compact arc on short landscape phones */
+@media (max-height: 500px) {
+  #touch-actions { width: 212px; height: 212px; }
+  #btn-fire { width: 84px; height: 84px; }
+  #btn-jump { width: 68px; height: 68px; right: 92px; }
+  #btn-grapple, #btn-switch, #btn-reload { width: 52px; height: 52px; }
+  #btn-grapple { bottom: 96px; }
+  #btn-switch { right: 68px; bottom: 82px; }
+  #btn-reload { right: 124px; bottom: 82px; }
+  .btn-icon { font-size: 17px; }
+  #btn-fire .btn-icon { font-size: 23px; }
+  .btn-label { font-size: 10px; }
+}
