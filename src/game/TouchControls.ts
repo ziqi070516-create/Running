@@ -43,6 +43,7 @@ export class TouchControls {
   }
 
   public hide(): void {
+    document.body.classList.remove('touch-mode');
     this.root.classList.add('hidden');
     this.reset();
   }

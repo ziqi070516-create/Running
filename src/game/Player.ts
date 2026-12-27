@@ -11,7 +11,8 @@ export class Player {
 
   public hp = 100;
   public readonly maxHp = 100;
-  public isGrounded = false;
+  // The player spawns standing on the floor.
+  public isGrounded = true;
 
   private yaw = 0;
   private pitch = 0;
@@ -27,6 +28,8 @@ export class Player {
   private touchMoveY = 0;
   private touchSprint = false;
   private damageCooldown = 0;
+  // Lets a jump pressed slightly before landing still register.
+  private jumpBuffer = 0;
   private readonly mapHalfSize: number;
 
   private readonly forwardVec = new THREE.Vector3();
@@ -46,6 +49,8 @@ export class Player {
 
   private bindEvents(): void {
     window.addEventListener('keydown', (e) => {
+      // Stop Space from scrolling or re-triggering a focused menu button.
+      if (e.code === 'Space') e.preventDefault();
       this.keys.add(e.code);
     });
     window.addEventListener('keyup', (e) => {
@@ -75,9 +80,16 @@ export class Player {
 
   public triggerJump(): void {
     if (this.isGrounded) {
-      this.velocity.y = this.jumpSpeed;
-      this.isGrounded = false;
+      this.doJump();
+    } else {
+      this.jumpBuffer = 0.15;
     }
+  }
+
+  private doJump(): void {
+    this.velocity.y = this.jumpSpeed;
+    this.isGrounded = false;
+    this.jumpBuffer = 0;
   }
 
   public clearInputs(): void {
@@ -85,6 +97,7 @@ export class Player {
     this.touchMoveX = 0;
     this.touchMoveY = 0;
     this.touchSprint = false;
+    this.jumpBuffer = 0;
   }
 
   public reset(): void {
@@ -136,9 +149,12 @@ export class Player {
     this.velocity.x = this.moveDir.x * speed;
     this.velocity.z = this.moveDir.z * speed;
 
-    // Jump
-    if (this.keys.has('Space') && this.isGrounded) {
-      this.triggerJump();
+    // Jump (held Space, or a jump buffered just before landing)
+    if (this.jumpBuffer > 0) {
+      this.jumpBuffer = Math.max(0, this.jumpBuffer - dt);
+    }
+    if ((this.keys.has('Space') || this.jumpBuffer > 0) && this.isGrounded) {
+      this.doJump();
     }
 
     // Gravity
@@ -153,8 +169,9 @@ export class Player {
     this.resolveHorizontal(colliders, 'z');
 
     // Move & resolve Y
+    const prevY = this.position.y;
     this.position.y += this.velocity.y * dt;
-    this.resolveVertical(colliders);
+    this.resolveVertical(colliders, prevY);
 
     // Safety clamp inside arena bounds
     const limit = this.mapHalfSize - this.radius;
@@ -202,10 +219,10 @@ export class Player {
     }
   }
 
-  private resolveVertical(colliders: THREE.Box3[]): void {
+  private resolveVertical(colliders: THREE.Box3[], prevY: number): void {
     this.isGrounded = false;
 
-    if (this.position.y <= 0) {
+    if (this.position.y <= 0.001 && this.velocity.y <= 0) {
       this.position.y = 0;
       this.velocity.y = 0;
       this.isGrounded = true;
@@ -216,11 +233,14 @@ export class Player {
     for (const box of colliders) {
       if (!this.playerBox.intersectsBox(box)) continue;
 
-      if (this.velocity.y <= 0) {
+      // Only land on a box we were above last frame, and only bonk a
+      // ceiling we were below. Side overlap (standing next to a crate)
+      // must not cancel a jump or teleport the player.
+      if (this.velocity.y <= 0 && prevY >= box.max.y - 0.001) {
         this.position.y = box.max.y;
         this.velocity.y = 0;
         this.isGrounded = true;
-      } else if (this.velocity.y > 0) {
+      } else if (this.velocity.y > 0 && prevY + this.height <= box.min.y + 0.001) {
         this.position.y = box.min.y - this.height - 0.001;
         this.velocity.y = 0;
       }

@@ -20,18 +20,17 @@ export class Game {
   private readonly targets: TargetManager;
   private readonly ui: UI;
   private readonly touchControls: TouchControls;
-  private readonly isTouchDevice: boolean;
 
   private state: GameState = 'menu';
   private kills = 0;
   private score = 0;
   private lastTime = performance.now();
   private isFiring = false;
+  // Last mouse position while drag-looking (pointer-lock fallback).
+  private mouseDragLast: { x: number; y: number } | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
-    this.isTouchDevice =
-      'ontouchstart' in window || navigator.maxTouchPoints > 0;
 
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -56,7 +55,7 @@ export class Game {
     this.touchControls = new TouchControls({
       onLook: (dx, dy) => {
         if (this.state === 'playing') {
-          this.player.applyLookDelta(dx, dy, 1.8);
+          this.player.applyLookDelta(dx, dy, 2.4);
         }
       },
       onFireStart: () => {
@@ -99,56 +98,128 @@ export class Game {
       this.renderer.setSize(window.innerWidth, window.innerHeight);
     });
 
-    this.ui.onStartClick(() => {
+    // Input mode follows the input actually used, not whether the device
+    // merely supports touch. A touch-capable laptop / iPad with a mouse
+    // and keyboard must still get pointer lock, mouse look and mouse fire;
+    // a finger tap gets the touch controls.
+    this.ui.onStartClick((e) => {
       if (this.state === 'gameover') {
         this.resetGame();
       }
 
-      if (this.isTouchDevice || typeof this.canvas.requestPointerLock !== 'function') {
+      const pointerType = (e as PointerEvent).pointerType;
+      if (pointerType === 'touch') {
         this.enterPlayingState(true);
       } else {
-        try {
-          const maybePromise = this.canvas.requestPointerLock() as unknown as Promise<void> | undefined;
-          if (maybePromise && typeof maybePromise.catch === 'function') {
-            maybePromise.catch(() => this.enterPlayingState(true));
-          }
-        } catch {
-          this.enterPlayingState(true);
-        }
+        this.requestPointerLockOrTouch();
       }
     });
 
     document.addEventListener('pointerlockchange', () => {
-      if (this.isTouchDevice) return;
       const locked = document.pointerLockElement === this.canvas;
       if (locked) {
         this.enterPlayingState(false);
-      } else {
+      } else if (this.state === 'playing') {
         this.pauseGame();
       }
     });
 
+    document.addEventListener('pointerlockerror', () => {
+      if (this.state === 'menu' || this.state === 'paused') {
+        this.enterPlayingState(true);
+      }
+    });
+
     window.addEventListener('mousedown', (e) => {
-      if (this.isTouchDevice) return;
       if (e.button !== 0 || this.state !== 'playing') return;
+      // Clicks on UI buttons (pause / fire / jump / reload, menu) are not shots.
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('button, #menu-overlay, #joystick-zone')) return;
+
       this.isFiring = true;
       this.tryShoot();
+
+      if (document.pointerLockElement !== this.canvas) {
+        // No lock yet: drag to look, and try to lock for full mouse look.
+        this.mouseDragLast = { x: e.clientX, y: e.clientY };
+        this.requestPointerLockOrTouch();
+      }
+    });
+
+    window.addEventListener('mousemove', (e) => {
+      // Drag-look fallback when pointer lock is unavailable. Deltas
+      // accumulate, so repeated drags can turn a full 360 degrees.
+      if (this.state !== 'playing' || !this.mouseDragLast) return;
+      if (document.pointerLockElement === this.canvas) return;
+      const dx = e.clientX - this.mouseDragLast.x;
+      const dy = e.clientY - this.mouseDragLast.y;
+      this.mouseDragLast = { x: e.clientX, y: e.clientY };
+      this.player.applyLookDelta(dx, dy, 1.6);
     });
 
     window.addEventListener('mouseup', (e) => {
       if (e.button === 0) {
         this.isFiring = false;
+        this.mouseDragLast = null;
       }
+    });
+
+    window.addEventListener('blur', () => {
+      this.isFiring = false;
+      this.mouseDragLast = null;
     });
 
     window.addEventListener('keydown', (e) => {
       if (this.state !== 'playing') return;
+      if (e.code === 'Space') {
+        // Fire the jump on keydown itself so a quick tap between frames
+        // is not lost, and never let Space re-click a menu button.
+        e.preventDefault();
+        if (!e.repeat) {
+          this.player.triggerJump();
+        }
+      }
       if (e.code === 'KeyR') {
         if (this.weapon.startReload()) {
           this.syncUI();
         }
       }
     });
+  }
+
+  private requestPointerLockOrTouch(): void {
+    if (typeof this.canvas.requestPointerLock !== 'function') {
+      if (this.state === 'menu' || this.state === 'paused') {
+        this.enterPlayingState(true);
+      }
+      return;
+    }
+    try {
+      const maybePromise = this.canvas.requestPointerLock() as unknown as
+        | Promise<void>
+        | undefined;
+      if (maybePromise && typeof maybePromise.catch === 'function') {
+        maybePromise.catch(() => {
+          if (this.state === 'menu' || this.state === 'paused') {
+            this.enterPlayingState(true);
+          }
+        });
+      }
+      // Some browsers neither resolve nor error visibly; do not leave the
+      // player stuck on the menu if the lock never engages.
+      window.setTimeout(() => {
+        if (
+          (this.state === 'menu' || this.state === 'paused') &&
+          document.pointerLockElement !== this.canvas
+        ) {
+          this.enterPlayingState(true);
+        }
+      }, 350);
+    } catch {
+      if (this.state === 'menu' || this.state === 'paused') {
+        this.enterPlayingState(true);
+      }
+    }
   }
 
   private enterPlayingState(showTouch: boolean): void {
@@ -163,6 +234,7 @@ export class Game {
 
   private pauseGame(): void {
     this.isFiring = false;
+    this.mouseDragLast = null;
     this.player.clearInputs();
     this.touchControls.hide();
     if (this.state === 'playing') {
@@ -224,13 +296,13 @@ export class Game {
     this.lastTime = now;
 
     if (this.state === 'playing') {
-      if (this.isTouchDevice) {
-        this.player.setTouchMove(
-          this.touchControls.moveX,
-          this.touchControls.moveY,
-          this.touchControls.isSprinting
-        );
-      }
+      // Always poll the joystick; it reads zero when touch controls are
+      // hidden, and this keeps hybrid devices working in either mode.
+      this.player.setTouchMove(
+        this.touchControls.moveX,
+        this.touchControls.moveY,
+        this.touchControls.isSprinting
+      );
 
       this.player.update(dt, this.world.colliders);
 

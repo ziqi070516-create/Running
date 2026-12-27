@@ -24,7 +24,7 @@ export class UI {
   private hitTimer: number | null = null;
   private damageTimer: number | null = null;
 
-  public onStartClick(handler: () => void): void {
+  public onStartClick(handler: (e: MouseEvent) => void): void {
     this.startBtn.addEventListener('click', handler);
   }
 
@@ -92,5 +92,8 @@ export class UI {
 
   public hideMenu(): void {
     this.menuOverlay.classList.add('hidden');
+    // Do not leave focus on the hidden button, or Space would re-click it
+    // instead of jumping.
+    this.startBtn.blur();
   }
 }
