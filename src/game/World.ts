@@ -826,32 +826,32 @@ export class World {
   private buildCourse10(): void {
     this.finishPos.set(0, 8.0, -134);
     this.addPlatform(0, 0, 18, 9, 9);
-    this.addConveyor(0, 0.4, 8, 5, 12, new THREE.Vector3(0, 0, -9));
+    this.addConveyor(0, 0.4, 8, 5, 12, new THREE.Vector3(0, 0, -14.4));
     this.addStar(0, 2.4, 8);
     this.addPlatform(0, 0.8, -1, 7, 6);
     this.addCheckpoint(0, 0.8, 0, 0);
-    this.addConveyor(-2, 1.2, -9, 4.5, 9, new THREE.Vector3(6, 0, -6));
+    this.addConveyor(-2, 1.2, -9, 4.5, 9, new THREE.Vector3(9.600000000000001, 0, -9.600000000000001));
     this.addPlatform(3, 1.8, -17, 5.5, 5.5, this.matPlatformAlt);
-    this.addConveyor(0, 2.2, -24, 6, 8, new THREE.Vector3(0, 0, 7));
+    this.addConveyor(0, 2.2, -24, 6, 8, new THREE.Vector3(0, 0, 11.200000000000001));
     this.addPlatform(0, 2.6, -31, 7, 6);
     this.addCheckpoint(0, 2.6, -30, 0);
     this.addBridge(0, 2.6, -38, 3.4, 8);
-    this.addConveyor(0, 3.0, -46, 5, 9, new THREE.Vector3(-6, 0, -7));
+    this.addConveyor(0, 3.0, -46, 5, 9, new THREE.Vector3(-9.600000000000001, 0, -11.200000000000001));
     this.addPlatform(-3.5, 3.6, -54, 6, 5.5);
     this.addPad(-3.5, 3.6, -55, 'bounce');
     this.addPlatform(1, 7.2, -60, 4.6, 4.6);
     this.addStar(-1, 8.4, -57);
-    this.addConveyor(2, 7.0, -67, 5, 8, new THREE.Vector3(0, 0, -10));
+    this.addConveyor(2, 7.0, -67, 5, 8, new THREE.Vector3(0, 0, -16));
     this.addPlatform(0, 7.4, -74.5, 7, 6, this.matPlatformAlt);
     this.addCheckpoint(0, 7.4, -73.5, 0);
     this.addBlinkPlatform(-3.5, 7.8, -81, 0, 4.4);
     this.addBlinkPlatform(0.5, 8.2, -85.5, 0.35, 4.4);
-    this.addConveyor(2, 8.4, -92, 5.5, 8, new THREE.Vector3(-7, 0, -5));
+    this.addConveyor(2, 8.4, -92, 5.5, 8, new THREE.Vector3(-11.200000000000001, 0, -8));
     this.addStar(2, 10.2, -92);
     this.addPlatform(-2, 8.6, -99.5, 6.5, 5.5);
     this.addCheckpoint(-3, 8.6, -98.5, 0);
     this.addMovingPlatform(1, 9.0, -106, 'x', 3.5, 1.2);
-    this.addConveyor(0, 9.2, -113, 5, 8, new THREE.Vector3(0, 0, -9));
+    this.addConveyor(0, 9.2, -113, 5, 8, new THREE.Vector3(0, 0, -14.4));
     this.addPlatform(0, 9.0, -120, 6, 5, this.matPlatformAlt);
     this.addPad(0, 9.0, -121, 'speed');
     this.addStar(0, 10.8, -125);
@@ -936,7 +936,7 @@ export class World {
   private buildCourse13(): void {
     this.finishPos.set(0, 9.0, -138);
     this.addPlatform(0, 0, 18, 9, 9);
-    this.addConveyor(0, 0.4, 9, 5, 11, new THREE.Vector3(0, 0, -8));
+    this.addConveyor(0, 0.4, 9, 5, 11, new THREE.Vector3(0, 0, -12.8));
     this.addIcePlatform(2, 1.0, 0, 5, 8);
     this.addPlatform(0, 1.6, -7, 7, 6);
     this.addCheckpoint(0, 1.6, -6, 0);
@@ -946,7 +946,7 @@ export class World {
     this.addCheckpoint(-5, 7.0, -22, 0);
     this.addBlinkPlatform(0, 7.4, -29.5, 0, 4.4);
     this.addBlinkPlatform(3.5, 7.8, -34, 0.35, 4.4);
-    this.addConveyor(2, 8.2, -41, 5.5, 8, new THREE.Vector3(-6, 0, -6));
+    this.addConveyor(2, 8.2, -41, 5.5, 8, new THREE.Vector3(-9.600000000000001, 0, -9.600000000000001));
     this.addPlatform(-2, 8.6, -48.5, 6.5, 5.5);
     this.addStar(0, 10.4, -44.5);
     this.addUpdraft(-4, 3, -55, 14);
@@ -960,7 +960,7 @@ export class World {
     this.addGrappleAnchor(-2, 18, -99);
     this.addPlatform(-4, 13.0, -106, 5.5, 5.5, this.matPlatformAlt);
     this.addStar(-2, 15.5, -102);
-    this.addConveyor(-1, 12.6, -113, 5, 8, new THREE.Vector3(5, 0, -7));
+    this.addConveyor(-1, 12.6, -113, 5, 8, new THREE.Vector3(8, 0, -11.200000000000001));
     this.addPlatform(2.5, 12.2, -120, 6, 5.5);
     this.addPad(2.5, 12.2, -121, 'speed');
     this.addIcePlatform(0, 11.6, -127.5, 5, 7);
@@ -998,7 +998,7 @@ export class World {
     this.addGrappleAnchor(-5, 16, -91);
     this.addPlatform(-5, 11.8, -98, 5.5, 5.5);
     this.addStar(-5, 13.6, -98);
-    this.addConveyor(-1, 11.4, -105, 5.5, 8, new THREE.Vector3(6, 0, -6));
+    this.addConveyor(-1, 11.4, -105, 5.5, 8, new THREE.Vector3(9.600000000000001, 0, -9.600000000000001));
     this.addPlatform(3, 11.0, -112.5, 6.5, 5.5);
     this.addCheckpoint(2, 11.0, -111.5, 0);
     this.addIcePlatform(0, 10.6, -120, 5, 8);
@@ -1014,7 +1014,7 @@ export class World {
     this.finishPos.set(0, 13.0, -158);
     this.addPlatform(0, 0, 18, 9, 9);
     this.addIcePlatform(0, 0.4, 9, 5, 11);
-    this.addConveyor(0, 0.9, -0.5, 5, 8, new THREE.Vector3(0, 0, -9));
+    this.addConveyor(0, 0.9, -0.5, 5, 8, new THREE.Vector3(0, 0, -14.4));
     this.addPlatform(0, 1.4, -7.5, 7, 6);
     this.addCheckpoint(0, 1.4, -6.5, 0);
     this.addStar(0, 3.2, -4);
@@ -1139,7 +1139,7 @@ export class World {
         const top = mp.mesh.position.y + 0.35;
         const dx = Math.abs(playerPos.x - mp.mesh.position.x);
         const dz = Math.abs(playerPos.z - mp.mesh.position.z);
-        if (Math.abs(playerPos.y - top) < 0.25 && dx < 2.0 && dz < 2.0) {
+        if (Math.abs(playerPos.y - top) < 0.12 && dx < 2.0 && dz < 2.0) {
           carry.subVectors(mp.mesh.position, mp.prevPos);
         }
       }

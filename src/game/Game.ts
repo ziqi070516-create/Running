@@ -806,7 +806,7 @@ export class Game {
     }
     if (this.player.isGrounded) {
       for (const zone of this.world.conveyorZones) {
-        if (zone.box.containsPoint(pos)) this.player.applyWind(zone.force, dt * 2.2);
+        if (zone.box.containsPoint(pos)) this.player.applyWind(zone.force, dt * 3.2);
       }
     }
     for (const zone of this.world.updraftZones) {

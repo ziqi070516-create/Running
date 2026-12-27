@@ -120,7 +120,7 @@ export class Player {
     this.isGrounded = false;
     this.clearInputs();
     this.windVelocity.set(0, 0, 0);
-    this.teleportGrace = 0.9;
+    this.teleportGrace = 0;
     this.syncCamera();
   }
 
@@ -202,7 +202,7 @@ export class Player {
 
     if (this.onIce && this.isGrounded) {
       // Slippery: velocity eases toward input, momentum carries you.
-      const blend = Math.min(1, dt * 1.1);
+      const blend = Math.min(1, dt * 0.55);
       this.velocity.x += (this.moveDir.x * speed - this.velocity.x) * blend;
       this.velocity.z += (this.moveDir.z * speed - this.velocity.z) * blend;
     } else {
@@ -289,7 +289,7 @@ export class Player {
     for (const box of colliders) {
       if (!this.playerBox.intersectsBox(box)) continue;
       // Standing on top of (or hanging below) a platform is not a wall.
-      if (this.position.y >= box.max.y - 0.01) continue;
+      if (this.position.y >= box.max.y - 0.38) continue;
       if (this.position.y + this.height <= box.min.y + 0.01) continue;
 
       if (axis === 'x') {
