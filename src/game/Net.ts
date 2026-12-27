@@ -2,7 +2,7 @@ import mqtt, { type MqttClient } from 'mqtt';
 import Peer, { type DataConnection } from 'peerjs';
 
 export type NetMessage =
-  | { type: 'hello'; name: string }
+  | { type: 'hello'; name: string; character?: string }
   | { type: 'state'; x: number; y: number; z: number; yaw: number; level: number; elapsed: number }
   | { type: 'start'; level: number }
   | { type: 'finish'; time: number }
@@ -32,6 +32,8 @@ export class Net {
   public isHost = false;
   public roomCode = '';
   public peerName = '';
+  public myCharacter = 'nailong';
+  public peerCharacter = 'nailong';
 
   public onStatus: (status: NetStatus, detail: string) => void = () => {};
   public onMessage: (msg: NetMessage) => void = () => {};
@@ -89,7 +91,7 @@ export class Net {
       client.subscribe(listenTopic, { qos: 0 });
       // Announce ourselves repeatedly until the peer answers, so join
       // order does not matter.
-      const announce = () => this.send({ type: 'hello', name: this.myName });
+      const announce = () => this.send({ type: 'hello', name: this.myName, character: this.myCharacter });
       announce();
       this.helloTimer = setInterval(() => {
         if (!this.peerSeen) announce();
@@ -127,10 +129,11 @@ export class Net {
   private handleIncoming(msg: NetMessage): void {
     if (msg.type === 'hello') {
       this.peerName = msg.name;
+      if (msg.character) this.peerCharacter = msg.character;
       if (!this.peerSeen) {
         this.peerSeen = true;
         this.setStatus('connected', '已连接！');
-        this.send({ type: 'hello', name: this.myName });
+        this.send({ type: 'hello', name: this.myName, character: this.myCharacter });
         this.onConnected();
       }
     } else if (msg.type === 'bye') {
@@ -150,7 +153,7 @@ export class Net {
       const bind = (conn: DataConnection) => {
         this.peerConn = conn;
         conn.on('open', () => {
-          this.send({ type: 'hello', name: this.myName });
+          this.send({ type: 'hello', name: this.myName, character: this.myCharacter });
         });
         conn.on('data', (data) => this.handleIncoming(data as NetMessage));
       };

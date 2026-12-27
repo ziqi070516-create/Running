@@ -108,11 +108,16 @@ export class World {
     if (this.level === 2) this.buildCourse2();
     else if (this.level === 3) this.buildCourse3();
     else if (this.level === 4) this.buildCourse4();
+    else if (this.level === 5) this.buildCourse5();
+    else if (this.level === 6) this.buildCourse6();
+    else if (this.level === 7) this.buildCourse7();
+    else if (this.level === 8) this.buildCourse8();
     else this.buildCourse();
   }
 
   private setupEnvironment(): void {
-    const bg = this.level === 2 ? 0x160b2e : this.level === 3 ? 0x04202b : this.level === 4 ? 0x1c0a14 : 0x0b1220;
+    const bgs = [0x0b1220, 0x0b1220, 0x160b2e, 0x04202b, 0x1c0a14, 0x200a04, 0x04141f, 0x12042b, 0x1a0505];
+    const bg = bgs[this.level] ?? 0x0b1220;
     this.scene.background = new THREE.Color(bg);
     this.scene.fog = new THREE.Fog(bg, 45, 150);
   }
@@ -522,6 +527,179 @@ export class World {
     this.addPad(0, 6.8, -74.5, 'bounce');
     this.addStar(0, 9.6, -77.5);
     this.addPlatform(0, 6.8, -82, 9, 8, this.matPlatformAlt);
+    this.addFinishRing();
+  }
+
+  /** Level 5: long lava expedition (~140m). */
+  private buildCourse5(): void {
+    this.finishPos.set(0, 8.0, -138);
+    this.addPlatform(0, 0, 18, 9, 9);
+    this.addPlatform(2, 0.5, 11, 3.6, 3.6, this.matPlatformAlt);
+    this.addPlatform(-2, 1.0, 6, 3.6, 3.6);
+    this.addStar(0, 2.8, 8.5);
+    this.addMovingPlatform(0, 1.5, 0, 'x', 3.5, 1.0);
+    this.addPlatform(0, 2.0, -6, 7, 6);
+    this.addCheckpoint(0, 2.0, -5, 0);
+    this.addBridge(0, 2.0, -13, 3.4, 8);
+    this.addPlatform(0, 2.4, -20, 6, 5, this.matPlatformAlt);
+    this.addPad(0, 2.4, -21, 'bounce');
+    this.addPlatform(3, 6.0, -27, 4.6, 4.6);
+    this.addStar(1.5, 7.2, -24);
+    this.addPlatform(-1, 5.4, -32, 1.3, 7, this.matBeam);
+    this.addPlatform(-3.5, 5.0, -38, 6.5, 5.5);
+    this.addCheckpoint(-4, 5.0, -37, 0);
+    this.addBlinkPlatform(0, 5.4, -43.5, 0, 4.4);
+    this.addBlinkPlatform(3.5, 5.8, -48, 0.35, 4.4);
+    this.addStar(3.5, 7.6, -48);
+    this.addPlatform(3.5, 6.2, -54, 6.5, 5.5, this.matPlatformAlt);
+    this.addPad(3.5, 6.2, -55, 'speed');
+    this.addPlatform(0, 6.0, -62, 4.6, 4.6);
+    this.addStar(1.5, 8.0, -58.5);
+    this.addMovingPlatform(-3, 6.4, -68, 'x', 4, 1.2);
+    this.addPlatform(-3, 6.8, -74.5, 7, 6);
+    this.addCheckpoint(-4, 6.8, -73.5, 0);
+    this.addBridge(-1, 7.0, -81.5, 3.4, 8);
+    this.addPlatform(1, 7.4, -88.5, 6, 5, this.matPlatformAlt);
+    this.addPortal(1, 7.4, -90, new THREE.Vector3(-4, 10.2, -104), 0);
+    this.addPlatform(-4, 10.0, -105, 6, 6);
+    this.addCheckpoint(-5, 10.0, -104, 0);
+    this.addStar(-4, 11.8, -105);
+    this.addPlatform(0, 9.2, -111, 3.6, 3.6);
+    this.addPlatform(3.5, 8.6, -116, 3.6, 3.6, this.matPlatformAlt);
+    this.addBlinkPlatform(0, 8.2, -121, 0, 4.4);
+    this.addPlatform(0, 8.0, -127, 6.5, 5.5);
+    this.addPad(0, 8.0, -128, 'speed');
+    this.addStar(0, 9.8, -132);
+    this.addPlatform(0, 8.0, -138, 9, 8, this.matPlatformAlt);
+    this.addFinishRing();
+  }
+
+  /** Level 6: long wind canyon with low gravity and wall-running. */
+  private buildCourse6(): void {
+    this.finishPos.set(0, 9.0, -140);
+    this.addPlatform(0, 0, 18, 9, 9);
+    this.addPlatform(0, 0.4, 11, 2.4, 6, this.matBeam);
+    this.addPlatform(0, 0.8, 2, 2.4, 11, this.matPlatformAlt);
+    this.addWindZone(0, 2.5, 2, 10, 6, 12, new THREE.Vector3(7, 0, 0));
+    this.addStar(0, 2.6, 2);
+    this.addPlatform(0, 1.2, -6.5, 7, 6);
+    this.addCheckpoint(0, 1.2, -5.5, 0);
+    this.addWallRunWall(-2.5, 1.2, -17, 15);
+    this.addWallRunWall(2.5, 1.2, -17, 15);
+    this.addStar(0, 4.4, -17);
+    this.addPlatform(0, 2.4, -28, 7, 6);
+    this.addCheckpoint(0, 2.4, -27, 0);
+    this.addLowGravZone(0, 6, -42, 24, 16, 26);
+    this.addPlatform(-3, 3.0, -35, 3.6, 3.6);
+    this.addPlatform(3, 4.6, -41, 3.6, 3.6, this.matPlatformAlt);
+    this.addStar(0, 7.0, -38);
+    this.addPlatform(-2, 6.2, -47, 3.6, 3.6);
+    this.addPlatform(0, 6.8, -53, 7, 6);
+    this.addCheckpoint(0, 6.8, -52, 0);
+    this.addBridge(0, 6.8, -60, 3.4, 8);
+    this.addPlatform(0, 7.2, -67, 6, 5, this.matPlatformAlt);
+    this.addGrappleAnchor(0, 13, -76);
+    this.addStar(0, 10.5, -76);
+    this.addPlatform(0, 8.4, -84, 6, 6);
+    this.addCheckpoint(0, 8.4, -83, 0);
+    this.addPlatform(0, 8.6, -91, 2.4, 8, this.matBeam);
+    this.addWindZone(0, 10.5, -91, 10, 6, 9, new THREE.Vector3(-7, 0, 0));
+    this.addPlatform(-3, 8.8, -98.5, 6.5, 5.5);
+    this.addBlinkPlatform(0.5, 9.2, -104, 0, 4.4);
+    this.addBlinkPlatform(3.5, 9.6, -108.5, 0.35, 4.4);
+    this.addStar(3.5, 11.4, -108.5);
+    this.addPlatform(3, 9.4, -114.5, 6.5, 5.5, this.matPlatformAlt);
+    this.addCheckpoint(2, 9.4, -113.5, 0);
+    this.addPad(3, 9.4, -115.5, 'bounce');
+    this.addPlatform(-1, 12.6, -121, 4.6, 4.6);
+    this.addPlatform(2, 11.4, -127, 3.6, 3.6);
+    this.addPlatform(0, 10.2, -132.5, 5, 4.5, this.matPlatformAlt);
+    this.addStar(0, 12.0, -136);
+    this.addPlatform(0, 9.0, -140, 9, 8, this.matPlatformAlt);
+    this.addFinishRing();
+  }
+
+  /** Level 7: long portal maze with grapples and blink chains. */
+  private buildCourse7(): void {
+    this.finishPos.set(0, 10.0, -142);
+    this.addPlatform(0, 0, 18, 9, 9);
+    this.addBlinkPlatform(0, 0.6, 11, 0, 4.4);
+    this.addBlinkPlatform(3, 1.1, 6, 0.35, 4.4);
+    this.addPlatform(0, 1.6, 0, 7, 6);
+    this.addCheckpoint(0, 1.6, 1, 0);
+    this.addPortal(0, 1.6, -2, new THREE.Vector3(5, 7.2, -18), 0);
+    this.addPlatform(5, 7.0, -19, 6, 6, this.matPlatformAlt);
+    this.addStar(5, 8.8, -19);
+    this.addGrappleAnchor(0, 12.5, -27);
+    this.addPlatform(-4, 8.2, -34, 5.5, 5.5);
+    this.addCheckpoint(-4, 8.2, -33, 0);
+    this.addMovingPlatform(0, 8.6, -40, 'x', 4, 1.15);
+    this.addPlatform(3, 9.0, -46.5, 6.5, 5.5);
+    this.addBridge(1, 9.2, -53.5, 3.4, 8);
+    this.addPlatform(-1, 9.6, -60.5, 6, 5, this.matPlatformAlt);
+    this.addPortal(-1, 9.6, -62, new THREE.Vector3(4, 13.2, -76), 0);
+    this.addPlatform(4, 13.0, -77, 6, 6);
+    this.addCheckpoint(3, 13.0, -76, 0);
+    this.addStar(4, 14.8, -77);
+    this.addPlatform(0, 12.2, -83, 1.3, 7, this.matBeam);
+    this.addPlatform(-3.5, 11.6, -89.5, 6.5, 5.5);
+    this.addBlinkPlatform(0, 11.8, -95, 0, 4.4);
+    this.addBlinkPlatform(3.5, 11.4, -99.5, 0.35, 4.4);
+    this.addBlinkPlatform(0, 11.0, -104, 0.7, 4.4);
+    this.addStar(0, 12.8, -104);
+    this.addPlatform(0, 10.8, -110, 7, 6, this.matPlatformAlt);
+    this.addCheckpoint(0, 10.8, -109, 0);
+    this.addGrappleAnchor(-5, 16, -118);
+    this.addPlatform(-5, 11.4, -125, 5.5, 5.5);
+    this.addPad(-5, 11.4, -126, 'speed');
+    this.addPlatform(0, 11.0, -133, 4.6, 4.6);
+    this.addStar(-2.5, 12.8, -129);
+    this.addPlatform(0, 10.0, -142, 9, 8, this.matPlatformAlt);
+    this.addFinishRing();
+  }
+
+  /** Level 8: ultimate trial, everything mixed, longest route. */
+  private buildCourse8(): void {
+    this.finishPos.set(0, 11.0, -150);
+    this.addPlatform(0, 0, 18, 9, 9);
+    this.addPlatform(2.5, 0.5, 11, 3.4, 3.4, this.matPlatformAlt);
+    this.addBlinkPlatform(-1, 1.0, 6, 0, 4.2);
+    this.addBlinkPlatform(2, 1.5, 1, 0.35, 4.2);
+    this.addPlatform(0, 2.0, -5, 7, 6);
+    this.addCheckpoint(0, 2.0, -4, 0);
+    this.addWallRunWall(-2.5, 2.0, -15.5, 14);
+    this.addWallRunWall(2.5, 2.0, -15.5, 14);
+    this.addStar(0, 5.2, -15.5);
+    this.addPlatform(0, 3.2, -26, 7, 6);
+    this.addCheckpoint(0, 3.2, -25, 0);
+    this.addBridge(0, 3.2, -33, 3.4, 8);
+    this.addPlatform(0, 3.6, -40, 6, 5, this.matPlatformAlt);
+    this.addPad(0, 3.6, -41, 'bounce');
+    this.addPlatform(3.5, 7.2, -47, 4.6, 4.6);
+    this.addGrappleAnchor(-2, 12.5, -54);
+    this.addPlatform(-4, 8.4, -61, 5.5, 5.5);
+    this.addCheckpoint(-4, 8.4, -60, 0);
+    this.addStar(-2, 10.5, -54);
+    this.addPlatform(0, 8.8, -67, 2.4, 8, this.matBeam);
+    this.addWindZone(0, 10.5, -67, 10, 6, 9, new THREE.Vector3(7, 0, 0));
+    this.addPlatform(3, 9.2, -74.5, 6.5, 5.5);
+    this.addLowGravZone(0, 13, -88, 24, 16, 26);
+    this.addPlatform(-3, 9.8, -81, 3.6, 3.6);
+    this.addPlatform(3, 11.4, -87, 3.6, 3.6, this.matPlatformAlt);
+    this.addStar(0, 14.0, -84);
+    this.addPlatform(-2, 12.8, -93, 3.6, 3.6);
+    this.addPlatform(0, 13.2, -99, 7, 6);
+    this.addCheckpoint(0, 13.2, -98, 0);
+    this.addPortal(0, 13.2, -101, new THREE.Vector3(-4, 9.2, -114), 0);
+    this.addPlatform(-4, 9.0, -115, 6, 6, this.matPlatformAlt);
+    this.addMovingPlatform(0, 9.4, -121, 'x', 4, 1.3);
+    this.addPlatform(3.5, 9.8, -127.5, 6.5, 5.5);
+    this.addCheckpoint(2.5, 9.8, -126.5, 0);
+    this.addBridge(1.5, 10.0, -134.5, 3.4, 8);
+    this.addPlatform(0, 10.4, -141.5, 5, 4.5, this.matPlatformAlt);
+    this.addPad(0, 10.4, -142, 'bounce');
+    this.addStar(0, 13.4, -145.5);
+    this.addPlatform(0, 11.0, -150, 9, 8, this.matPlatformAlt);
     this.addFinishRing();
   }
 

@@ -6,7 +6,8 @@ import { TargetManager } from './TargetManager';
 import { UI } from './UI';
 import { TouchControls } from './TouchControls';
 import { Net } from './Net';
-import { buildNailong, buildNameSprite } from './Nailong';
+import { buildNameSprite } from './Nailong';
+import { buildCharacter, type CharacterId } from './Characters';
 
 type GameState = 'menu' | 'playing' | 'paused' | 'gameover';
 
@@ -240,7 +241,7 @@ export class Game {
     const nextBtn = document.getElementById('btn-next-level');
     nextBtn?.addEventListener('click', () => {
       (nextBtn as HTMLButtonElement).blur();
-      if (this.level < 4) this.loadLevel(this.level + 1);
+      if (this.level < 8) this.loadLevel(this.level + 1);
     });
     window.addEventListener('wheel', (e) => {
       if (this.state === 'playing') {
@@ -404,7 +405,8 @@ export class Game {
     };
     this.net.onConnected = () => {
       if (!this.remoteAvatar) {
-        this.remoteAvatar = buildNailong();
+        this.remoteAvatar = buildCharacter((this.net.peerCharacter as CharacterId) || 'nailong');
+        this.remoteAvatar.userData.character = this.net.peerCharacter;
         this.remoteAvatar.position.copy(this.remoteTarget);
         this.scene.add(this.remoteAvatar);
       }
@@ -417,6 +419,14 @@ export class Game {
       if (msg.type === 'hello') {
         statusEl.textContent = `🐉 ${msg.name} 已加入！` +
           (this.net.isHost ? '选关后点开始竞速' : '等房主开始…');
+        if (this.remoteAvatar && this.remoteAvatar.userData.character !== this.net.peerCharacter) {
+          const pos = this.remoteAvatar.position.clone();
+          this.scene.remove(this.remoteAvatar);
+          this.remoteAvatar = buildCharacter(this.net.peerCharacter as CharacterId);
+          this.remoteAvatar.userData.character = this.net.peerCharacter;
+          this.remoteAvatar.position.copy(pos);
+          this.scene.add(this.remoteAvatar);
+        }
         if (this.remoteAvatar && !this.remoteAvatar.getObjectByName('name-label')) {
           const label = buildNameSprite(msg.name);
           label.name = 'name-label';
@@ -444,6 +454,17 @@ export class Game {
       }
     };
 
+    document.querySelectorAll('.character-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        (btn as HTMLButtonElement).blur();
+        this.net.myCharacter = (btn as HTMLElement).dataset.character || 'nailong';
+        document.querySelectorAll('.character-btn').forEach((b) =>
+          b.classList.toggle('active', b === btn));
+        if (this.net.connected) {
+          this.net.send({ type: 'hello', name: myName(), character: this.net.myCharacter });
+        }
+      });
+    });
     document.getElementById('btn-create-room')?.addEventListener('click', (e) => {
       (e.currentTarget as HTMLButtonElement).blur();
       this.net.createRoom(myName());
@@ -508,9 +529,10 @@ export class Game {
     if (nextBtn) nextBtn.classList.add('hidden');
     this.resetGame();
     this.ui.showMenu('start');
-    this.ui.showToast(level === 1 ? '第 1 关：熔岩浮岛' :
-      level === 2 ? '第 2 关：闪烁平台 + 传送门' :
-      level === 3 ? '第 3 关：狂风 + 低重力' : '第 4 关：墙壁跑 + 抓钩（E）');
+    const levelNames = ['', '熔岩浮岛', '闪烁平台 + 传送门', '狂风 + 低重力',
+      '墙壁跑 + 抓钩（E）', '熔岩长征（长路线）', '狂风峡谷（长路线）',
+      '传送迷宫（长路线）', '终极试炼（超长路线）'];
+    this.ui.showToast(`第 ${level} 关：${levelNames[level] ?? ''}`);
   }
 
   private tryGrapple(): void {
@@ -605,7 +627,7 @@ export class Game {
     }
     const nextBtn = document.getElementById('btn-next-level');
     if (nextBtn) {
-      nextBtn.classList.toggle('hidden', this.level >= 4);
+      nextBtn.classList.toggle('hidden', this.level >= 8);
       nextBtn.textContent = `▶ 下一关（第 ${this.level + 1} 关）`;
     }
   }

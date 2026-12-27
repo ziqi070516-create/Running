@@ -43,6 +43,30 @@ export class TargetManager {
       this.addTarget(1.5, 10.6, -69.5, 0);
       this.addTarget(5, 9.4, -67, 0);
       this.addTarget(1.5, 8.4, -65, 0);
+    } else if (level === 5) {
+      this.addTarget(-4, 5.2, -12, 0);
+      this.addTarget(0, 6.4, -14.5, 0);
+      this.addTarget(4, 5.2, -12, 0);
+      this.addTarget(-5, 10.2, -80.5, 1);
+      this.addTarget(-1, 11.4, -83, 1);
+      this.addTarget(3, 10.2, -80.5, 1);
+    } else if (level === 6) {
+      this.addTarget(-4, 10.0, -59, 0);
+      this.addTarget(0, 11.2, -61.5, 0);
+      this.addTarget(4, 10.0, -59, 0);
+      this.addTarget(0, 9.0, -57, 0);
+    } else if (level === 7) {
+      this.addTarget(-3, 12.4, -52.5, 0);
+      this.addTarget(1, 13.6, -55, 0);
+      this.addTarget(5, 12.4, -52.5, 0);
+    } else if (level === 8) {
+      this.addTarget(-4, 6.4, -32, 0);
+      this.addTarget(0, 7.6, -34.5, 0);
+      this.addTarget(4, 6.4, -32, 0);
+      this.addTarget(-2.5, 13.2, -133.5, 1);
+      this.addTarget(1.5, 14.4, -136, 1);
+      this.addTarget(5.5, 13.2, -133.5, 1);
+      this.addTarget(1.5, 12.2, -131.5, 1);
     } else {
       this.addTarget(-4.2, 4.2, -9.5, 0);
       this.addTarget(0, 5.6, -11.5, 0);
