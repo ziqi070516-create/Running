@@ -298,9 +298,9 @@ export class World {
     (kind === 'bounce' ? this.bouncePads : this.speedPads).push(pad);
   }
 
-  private addBlinkPlatform(x: number, topY: number, z: number, offset: number): void {
+  private addBlinkPlatform(x: number, topY: number, z: number, offset: number, size = 3.4): void {
     const mesh = new THREE.Mesh(
-      new THREE.BoxGeometry(3.4, 0.6, 3.4),
+      new THREE.BoxGeometry(size, 0.6, size),
       new THREE.MeshStandardMaterial({
         color: 0xa855f7, roughness: 0.4, metalness: 0.2,
         emissive: 0x7e22ce, emissiveIntensity: 0.7, transparent: true, opacity: 1,
@@ -434,10 +434,12 @@ export class World {
     this.addBridge(0, 5.2, -33.5, 3.4, 7);
     this.addPlatform(0, 5.4, -39.5, 6, 5, this.matPlatformAlt);
     this.addMovingPlatform(0, 5.8, -45, 'x', 4, 1.25);
-    this.addBlinkPlatform(-4, 6.2, -50, 0);
-    this.addBlinkPlatform(0, 6.6, -54.5, 0.35);
-    this.addStar(0, 8.4, -54.5);
-    this.addBlinkPlatform(4, 7.0, -59, 0.7);
+    this.addPlatform(-4, 6.0, -48.5, 5, 5);
+    this.addCheckpoint(-4, 6.0, -48.5, 0);
+    this.addBlinkPlatform(-1, 6.3, -52, 0, 4.4);
+    this.addBlinkPlatform(2, 6.5, -56, 0.35, 4.4);
+    this.addStar(2, 8.2, -56);
+    this.addBlinkPlatform(4, 6.8, -60, 0.7, 4.4);
     this.addPlatform(4, 7.2, -64, 6, 5);
     this.addPad(4, 7.2, -65, 'speed');
     this.addWindZone(2, 9, -70, 14, 7, 10, new THREE.Vector3(-6, 0, -4));
@@ -542,11 +544,11 @@ export class World {
       }
     }
     for (const bp of this.blinking) {
-      const cycle = (this.time + bp.offset) % 4.6;
-      const solid = cycle < 3.4;
+      const cycle = (this.time + bp.offset) % 4.8;
+      const solid = cycle < 3.8;
       const mat = bp.mesh.material as THREE.MeshStandardMaterial;
       mat.opacity = solid ? 1 : 0.22;
-      mat.emissiveIntensity = cycle > 2.9 && cycle < 3.4
+      mat.emissiveIntensity = cycle > 3.3 && cycle < 3.8
         ? (Math.sin(this.time * 24) > 0 ? 1.6 : 0.3) : 0.7;
       if (solid !== bp.solid) {
         bp.solid = solid;
