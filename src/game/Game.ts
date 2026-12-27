@@ -169,6 +169,30 @@ export class Game {
       this.mouseDragLast = null;
     });
 
+    // Fullscreen toggle: menu button (also reachable from pause) or F key.
+    const btnFullscreen = document.getElementById(
+      'btn-fullscreen'
+    ) as HTMLButtonElement | null;
+    if (btnFullscreen) {
+      if (!document.fullscreenEnabled) {
+        // e.g. iPhone Safari has no element fullscreen; don't show a dead button.
+        btnFullscreen.style.display = 'none';
+      } else {
+        btnFullscreen.addEventListener('click', () => {
+          btnFullscreen.blur();
+          this.toggleFullscreen();
+        });
+        document.addEventListener('fullscreenchange', () => {
+          this.syncFullscreenLabel();
+        });
+      }
+    }
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'KeyF' && !e.repeat) {
+        this.toggleFullscreen();
+      }
+    });
+
     window.addEventListener('keydown', (e) => {
       if (this.state !== 'playing') return;
       if (e.code === 'Space') {
@@ -185,6 +209,38 @@ export class Game {
         }
       }
     });
+  }
+
+  private syncFullscreenLabel(): void {
+    const btn = document.getElementById('btn-fullscreen');
+    if (btn) {
+      btn.textContent = document.fullscreenElement
+        ? '⛶ 退出全屏'
+        : '⛶ 全屏游玩';
+    }
+  }
+
+  private toggleFullscreen(): void {
+    if (document.fullscreenElement) {
+      document
+        .exitFullscreen()
+        .then(() => this.syncFullscreenLabel())
+        .catch(() => undefined);
+      return;
+    }
+    const root = document.documentElement;
+    if (typeof root.requestFullscreen !== 'function') return;
+    root
+      .requestFullscreen()
+      .then(() => {
+        this.syncFullscreenLabel();
+        // On phones, fullscreen + landscape is the intended play posture.
+        const orientation = screen.orientation as ScreenOrientation & {
+          lock?: (o: string) => Promise<void>;
+        };
+        orientation.lock?.('landscape').catch(() => undefined);
+      })
+      .catch(() => undefined);
   }
 
   private requestPointerLockOrTouch(): void {

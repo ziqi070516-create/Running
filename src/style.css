@@ -470,6 +470,23 @@ body.touch-mode #ammo-panel {
   transform: translateY(0);
 }
 
+#btn-fullscreen {
+  width: 100%;
+  margin-top: 10px;
+  padding: 11px 20px;
+  border-radius: 10px;
+  border: 1px solid var(--border-glass);
+  background: rgba(15, 23, 42, 0.55);
+  color: var(--text-main);
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+#btn-fullscreen:hover {
+  filter: brightness(1.25);
+}
+
 .controls-grid {
   margin-top: 20px;
   padding-top: 16px;
