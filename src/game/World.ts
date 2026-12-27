@@ -23,7 +23,7 @@ interface MovingPlatform {
   mesh: THREE.Mesh;
   collider: THREE.Box3;
   base: THREE.Vector3;
-  axis: 'x' | 'z';
+  axis: 'x' | 'z' | 'y';
   amplitude: number;
   speed: number;
   phase: number;
@@ -73,6 +73,9 @@ export class World {
   public readonly lowGravZones: THREE.Box3[] = [];
   public readonly wallRunWalls: THREE.Box3[] = [];
   public readonly grappleAnchors: THREE.Vector3[] = [];
+  public readonly iceZones: THREE.Box3[] = [];
+  public readonly conveyorZones: Zone[] = [];
+  public readonly updraftZones: THREE.Box3[] = [];
   public readonly level: number;
   public readonly startPos = new THREE.Vector3(0, 0, 19);
   public readonly startYaw = 0;
@@ -112,11 +115,19 @@ export class World {
     else if (this.level === 6) this.buildCourse6();
     else if (this.level === 7) this.buildCourse7();
     else if (this.level === 8) this.buildCourse8();
+    else if (this.level === 9) this.buildCourse9();
+    else if (this.level === 10) this.buildCourse10();
+    else if (this.level === 11) this.buildCourse11();
+    else if (this.level === 12) this.buildCourse12();
+    else if (this.level === 13) this.buildCourse13();
+    else if (this.level === 14) this.buildCourse14();
+    else if (this.level === 15) this.buildCourse15();
     else this.buildCourse();
   }
 
   private setupEnvironment(): void {
-    const bgs = [0x0b1220, 0x0b1220, 0x160b2e, 0x04202b, 0x1c0a14, 0x200a04, 0x04141f, 0x12042b, 0x1a0505];
+    const bgs = [0x0b1220, 0x0b1220, 0x160b2e, 0x04202b, 0x1c0a14, 0x200a04, 0x04141f, 0x12042b, 0x1a0505,
+      0x0a1a2e, 0x1f1503, 0x052e16, 0x2e1065, 0x082f2e, 0x331407, 0x111827];
     const bg = bgs[this.level] ?? 0x0b1220;
     this.scene.background = new THREE.Color(bg);
     this.scene.fog = new THREE.Fog(bg, 45, 150);
@@ -201,7 +212,7 @@ export class World {
   }
 
   private addMovingPlatform(
-    x: number, topY: number, z: number, axis: 'x' | 'z',
+    x: number, topY: number, z: number, axis: 'x' | 'z' | 'y',
     amplitude: number, speed: number, phase = 0
   ): void {
     const mesh = new THREE.Mesh(
@@ -700,6 +711,343 @@ export class World {
     this.addPad(0, 10.4, -142, 'bounce');
     this.addStar(0, 13.4, -145.5);
     this.addPlatform(0, 11.0, -150, 9, 8, this.matPlatformAlt);
+    this.addFinishRing();
+  }
+
+  private addIcePlatform(x: number, topY: number, z: number, w: number, d: number): void {
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(w, 0.6, d),
+      new THREE.MeshStandardMaterial({
+        color: 0xbae6fd, roughness: 0.12, metalness: 0.1,
+        emissive: 0x38bdf8, emissiveIntensity: 0.35, transparent: true, opacity: 0.94,
+      }));
+    mesh.position.set(x, topY - 0.3, z);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    this.scene.add(mesh);
+    this.obstacles.push(mesh);
+    this.colliders.push(new THREE.Box3().setFromObject(mesh));
+    this.iceZones.push(new THREE.Box3(
+      new THREE.Vector3(x - w / 2, topY - 0.2, z - d / 2),
+      new THREE.Vector3(x + w / 2, topY + 0.6, z + d / 2)));
+  }
+
+  private addConveyor(x: number, topY: number, z: number, w: number, d: number,
+                      force: THREE.Vector3): void {
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(w, 0.6, d),
+      new THREE.MeshStandardMaterial({ color: 0x374151, roughness: 0.7, metalness: 0.4 }));
+    mesh.position.set(x, topY - 0.3, z);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    this.scene.add(mesh);
+    this.obstacles.push(mesh);
+    this.colliders.push(new THREE.Box3().setFromObject(mesh));
+    const arrowMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+    const alongZ = Math.abs(force.z) >= Math.abs(force.x);
+    const count = Math.floor((alongZ ? d : w) / 1.6);
+    for (let i = 0; i < count; i++) {
+      const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.8, 4), arrowMat);
+      const t = -((alongZ ? d : w) / 2) + 0.9 + i * 1.6;
+      arrow.position.set(alongZ ? x : x + t, topY + 0.03, alongZ ? z + t : z);
+      arrow.rotation.x = alongZ ? (force.z < 0 ? -Math.PI / 2 : Math.PI / 2) : 0;
+      arrow.rotation.z = alongZ ? 0 : (force.x < 0 ? Math.PI / 2 : -Math.PI / 2);
+      arrow.scale.y = 1;
+      arrow.name = 'conveyor-arrow';
+      this.scene.add(arrow);
+    }
+    this.conveyorZones.push({
+      box: new THREE.Box3(
+        new THREE.Vector3(x - w / 2, topY - 0.2, z - d / 2),
+        new THREE.Vector3(x + w / 2, topY + 0.8, z + d / 2)),
+      force,
+    });
+  }
+
+  private addUpdraft(x: number, baseY: number, z: number, height = 14): void {
+    const column = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.9, 2.3, height, 20, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0x7dd3fc, transparent: true, opacity: 0.16,
+        side: THREE.DoubleSide, depthWrite: false,
+      }));
+    column.position.set(x, baseY + height / 2, z);
+    this.scene.add(column);
+    const fan = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.6, 1.9, 0.5, 20),
+      new THREE.MeshStandardMaterial({
+        color: 0x0369a1, emissive: 0x0284c7, emissiveIntensity: 0.7, roughness: 0.4,
+      }));
+    fan.position.set(x, baseY + 0.25, z);
+    this.scene.add(fan);
+    this.updraftZones.push(new THREE.Box3(
+      new THREE.Vector3(x - 2.1, baseY, z - 2.1),
+      new THREE.Vector3(x + 2.1, baseY + height, z + 2.1)));
+  }
+
+  /** Level 9: ice slideway. */
+  private buildCourse9(): void {
+    this.finishPos.set(0, 7.0, -132);
+    this.addPlatform(0, 0, 18, 9, 9);
+    this.addIcePlatform(0, 0.4, 8, 5, 12);
+    this.addStar(0, 2.4, 8);
+    this.addPlatform(0, 0.8, -1, 7, 6);
+    this.addCheckpoint(0, 0.8, 0, 0);
+    this.addIcePlatform(-2, 1.2, -9, 4.5, 8);
+    this.addIcePlatform(2.5, 1.8, -17, 4.5, 7);
+    this.addStar(0, 3.6, -13);
+    this.addPlatform(0, 2.4, -24.5, 7, 6, this.matPlatformAlt);
+    this.addCheckpoint(0, 2.4, -23.5, 0);
+    this.addBridge(0, 2.4, -31.5, 3.4, 8);
+    this.addIcePlatform(0, 2.8, -40, 6, 9);
+    this.addPad(0, 2.8, -43, 'bounce');
+    this.addPlatform(3, 6.4, -49, 4.6, 4.6);
+    this.addIcePlatform(-1, 6.0, -56, 5, 8);
+    this.addStar(1, 7.8, -52.5);
+    this.addPlatform(-3, 6.4, -63.5, 6.5, 5.5);
+    this.addCheckpoint(-4, 6.4, -62.5, 0);
+    this.addMovingPlatform(0, 6.8, -70, 'x', 3.5, 1.1);
+    this.addIcePlatform(0, 7.2, -77, 5.5, 9);
+    this.addBlinkPlatform(3.5, 7.6, -85, 0, 4.4);
+    this.addPlatform(0, 7.8, -91, 7, 6, this.matPlatformAlt);
+    this.addCheckpoint(0, 7.8, -90, 0);
+    this.addIcePlatform(0, 7.6, -99, 4, 9);
+    this.addWindZone(0, 9.5, -99, 10, 6, 10, new THREE.Vector3(5, 0, 0));
+    this.addPlatform(-3, 7.4, -107.5, 6.5, 5.5);
+    this.addPad(-3, 7.4, -108.5, 'speed');
+    this.addIcePlatform(0, 7.2, -116, 5, 8);
+    this.addStar(0, 9.0, -120);
+    this.addPlatform(0, 7.0, -124, 6, 5, this.matPlatformAlt);
+    this.addPlatform(0, 7.0, -132, 9, 8, this.matPlatformAlt);
+    this.addFinishRing();
+  }
+
+  /** Level 10: conveyor factory. */
+  private buildCourse10(): void {
+    this.finishPos.set(0, 8.0, -134);
+    this.addPlatform(0, 0, 18, 9, 9);
+    this.addConveyor(0, 0.4, 8, 5, 12, new THREE.Vector3(0, 0, -9));
+    this.addStar(0, 2.4, 8);
+    this.addPlatform(0, 0.8, -1, 7, 6);
+    this.addCheckpoint(0, 0.8, 0, 0);
+    this.addConveyor(-2, 1.2, -9, 4.5, 9, new THREE.Vector3(6, 0, -6));
+    this.addPlatform(3, 1.8, -17, 5.5, 5.5, this.matPlatformAlt);
+    this.addConveyor(0, 2.2, -24, 6, 8, new THREE.Vector3(0, 0, 7));
+    this.addPlatform(0, 2.6, -31, 7, 6);
+    this.addCheckpoint(0, 2.6, -30, 0);
+    this.addBridge(0, 2.6, -38, 3.4, 8);
+    this.addConveyor(0, 3.0, -46, 5, 9, new THREE.Vector3(-6, 0, -7));
+    this.addPlatform(-3.5, 3.6, -54, 6, 5.5);
+    this.addPad(-3.5, 3.6, -55, 'bounce');
+    this.addPlatform(1, 7.2, -60, 4.6, 4.6);
+    this.addStar(-1, 8.4, -57);
+    this.addConveyor(2, 7.0, -67, 5, 8, new THREE.Vector3(0, 0, -10));
+    this.addPlatform(0, 7.4, -74.5, 7, 6, this.matPlatformAlt);
+    this.addCheckpoint(0, 7.4, -73.5, 0);
+    this.addBlinkPlatform(-3.5, 7.8, -81, 0, 4.4);
+    this.addBlinkPlatform(0.5, 8.2, -85.5, 0.35, 4.4);
+    this.addConveyor(2, 8.4, -92, 5.5, 8, new THREE.Vector3(-7, 0, -5));
+    this.addStar(2, 10.2, -92);
+    this.addPlatform(-2, 8.6, -99.5, 6.5, 5.5);
+    this.addCheckpoint(-3, 8.6, -98.5, 0);
+    this.addMovingPlatform(1, 9.0, -106, 'x', 3.5, 1.2);
+    this.addConveyor(0, 9.2, -113, 5, 8, new THREE.Vector3(0, 0, -9));
+    this.addPlatform(0, 9.0, -120, 6, 5, this.matPlatformAlt);
+    this.addPad(0, 9.0, -121, 'speed');
+    this.addStar(0, 10.8, -125);
+    this.addPlatform(0, 8.0, -134, 9, 8, this.matPlatformAlt);
+    this.addFinishRing();
+  }
+
+  /** Level 11: elevator tower. */
+  private buildCourse11(): void {
+    this.finishPos.set(0, 16.0, -128);
+    this.addPlatform(0, 0, 18, 9, 9);
+    this.addPlatform(0, 0.5, 11, 4, 4, this.matPlatformAlt);
+    this.addMovingPlatform(0, 2.5, 5, 'y', 2.2, 0.9);
+    this.addPlatform(0, 5.2, -2, 7, 6);
+    this.addCheckpoint(0, 5.2, -1, 0);
+    this.addStar(0, 7.0, 2);
+    this.addMovingPlatform(-3.5, 7.5, -9, 'y', 2.4, 1.0);
+    this.addPlatform(-3.5, 10.4, -16, 6, 5.5, this.matPlatformAlt);
+    this.addGrappleAnchor(2, 15, -23);
+    this.addPlatform(3.5, 11.6, -30, 5.5, 5.5);
+    this.addCheckpoint(3.5, 11.6, -29, 0);
+    this.addMovingPlatform(0, 13.5, -37, 'y', 2.6, 1.1);
+    this.addPlatform(0, 16.6, -44, 7, 6);
+    this.addStar(0, 18.4, -40);
+    this.addBridge(0, 16.6, -51, 3.4, 8);
+    this.addPlatform(0, 16.2, -58, 6, 5, this.matPlatformAlt);
+    this.addCheckpoint(0, 16.2, -57, 0);
+    this.addMovingPlatform(3.5, 14.5, -65, 'y', 2.8, 1.15);
+    this.addPlatform(3.5, 12.0, -72, 6, 5.5);
+    this.addBlinkPlatform(0, 12.4, -78.5, 0, 4.4);
+    this.addBlinkPlatform(-3.5, 12.8, -83, 0.35, 4.4);
+    this.addPlatform(-3.5, 13.2, -89.5, 6.5, 5.5, this.matPlatformAlt);
+    this.addCheckpoint(-4.5, 13.2, -88.5, 0);
+    this.addStar(-3.5, 15.0, -89.5);
+    this.addMovingPlatform(0, 15.0, -96, 'y', 2.4, 1.2);
+    this.addPlatform(0, 17.6, -103, 7, 6);
+    this.addPortal(0, 17.6, -104.5, new THREE.Vector3(0, 12.3, -117), 0);
+    this.addPlatform(0, 12.0, -118, 7, 6, this.matPlatformAlt);
+    this.addPad(0, 12.0, -119, 'bounce');
+    this.addStar(0, 15.5, -123);
+    this.addPlatform(0, 16.0, -128, 9, 8, this.matPlatformAlt);
+    this.addFinishRing();
+  }
+
+  /** Level 12: updraft fans. */
+  private buildCourse12(): void {
+    this.finishPos.set(0, 12.0, -130);
+    this.addPlatform(0, 0, 18, 9, 9);
+    this.addPlatform(0, 0.4, 11.5, 5, 5, this.matPlatformAlt);
+    this.addUpdraft(0, 0.4, 5, 13);
+    this.addPlatform(0, 8.0, -4, 7, 6);
+    this.addCheckpoint(0, 8.0, -3, 0);
+    this.addStar(0, 10.5, 0);
+    this.addPlatform(3.5, 7.4, -11, 3.6, 3.6);
+    this.addUpdraft(5, 2, -17, 15);
+    this.addPlatform(2, 12.0, -25, 6.5, 5.5, this.matPlatformAlt);
+    this.addCheckpoint(1, 12.0, -24, 0);
+    this.addBridge(0, 12.0, -32, 3.4, 8);
+    this.addPlatform(-2, 11.6, -39, 6, 5);
+    this.addUpdraft(-4, 4, -46, 16);
+    this.addPlatform(-1, 15.0, -54, 6.5, 5.5);
+    this.addStar(-2.5, 17.0, -50);
+    this.addBlinkPlatform(2.5, 14.6, -60.5, 0, 4.4);
+    this.addPlatform(4, 14.2, -66.5, 6, 5.5, this.matPlatformAlt);
+    this.addCheckpoint(3, 14.2, -65.5, 0);
+    this.addUpdraft(6, 6, -73, 15);
+    this.addPlatform(1, 16.0, -81, 6.5, 5.5);
+    this.addGrappleAnchor(-4, 20, -88);
+    this.addPlatform(-4, 15.4, -95, 5.5, 5.5);
+    this.addCheckpoint(-4, 15.4, -94, 0);
+    this.addStar(-4, 17.2, -95);
+    this.addPlatform(0, 14.6, -101.5, 1.3, 7, this.matBeam);
+    this.addUpdraft(3, 7, -108, 14);
+    this.addPlatform(0, 15.0, -116, 7, 6, this.matPlatformAlt);
+    this.addPad(0, 15.0, -117, 'speed');
+    this.addStar(0, 16.8, -121);
+    this.addPlatform(0, 12.0, -130, 9, 8, this.matPlatformAlt);
+    this.addFinishRing();
+  }
+
+  /** Level 13: neon night market mix. */
+  private buildCourse13(): void {
+    this.finishPos.set(0, 9.0, -138);
+    this.addPlatform(0, 0, 18, 9, 9);
+    this.addConveyor(0, 0.4, 9, 5, 11, new THREE.Vector3(0, 0, -8));
+    this.addIcePlatform(2, 1.0, 0, 5, 8);
+    this.addPlatform(0, 1.6, -7, 7, 6);
+    this.addCheckpoint(0, 1.6, -6, 0);
+    this.addStar(1, 3.4, -3.5);
+    this.addPortal(0, 1.6, -8.5, new THREE.Vector3(-4, 7.2, -22), 0);
+    this.addPlatform(-4, 7.0, -23, 7, 6, this.matPlatformAlt);
+    this.addCheckpoint(-5, 7.0, -22, 0);
+    this.addBlinkPlatform(0, 7.4, -29.5, 0, 4.4);
+    this.addBlinkPlatform(3.5, 7.8, -34, 0.35, 4.4);
+    this.addConveyor(2, 8.2, -41, 5.5, 8, new THREE.Vector3(-6, 0, -6));
+    this.addPlatform(-2, 8.6, -48.5, 6.5, 5.5);
+    this.addStar(0, 10.4, -44.5);
+    this.addUpdraft(-4, 3, -55, 14);
+    this.addPlatform(0, 12.0, -63, 7, 6, this.matPlatformAlt);
+    this.addCheckpoint(0, 12.0, -62, 0);
+    this.addBridge(0, 12.0, -70, 3.4, 8);
+    this.addIcePlatform(0, 11.6, -78, 5.5, 8);
+    this.addMovingPlatform(3.5, 11.2, -85.5, 'y', 2.2, 1.1);
+    this.addPlatform(3.5, 13.8, -92, 6, 5.5);
+    this.addCheckpoint(2.5, 13.8, -91, 0);
+    this.addGrappleAnchor(-2, 18, -99);
+    this.addPlatform(-4, 13.0, -106, 5.5, 5.5, this.matPlatformAlt);
+    this.addStar(-2, 15.5, -102);
+    this.addConveyor(-1, 12.6, -113, 5, 8, new THREE.Vector3(5, 0, -7));
+    this.addPlatform(2.5, 12.2, -120, 6, 5.5);
+    this.addPad(2.5, 12.2, -121, 'speed');
+    this.addIcePlatform(0, 11.6, -127.5, 5, 7);
+    this.addStar(0, 13.4, -131);
+    this.addPlatform(0, 9.0, -138, 9, 8, this.matPlatformAlt);
+    this.addFinishRing();
+  }
+
+  /** Level 14: heart of the volcano. */
+  private buildCourse14(): void {
+    this.finishPos.set(0, 10.0, -140);
+    this.addPlatform(0, 0, 18, 9, 9);
+    this.addWallRunWall(-2.5, 0.4, 7, 15);
+    this.addWallRunWall(2.5, 0.4, 7, 15);
+    this.addStar(0, 3.6, 7);
+    this.addPlatform(0, 1.8, -3.5, 7, 6);
+    this.addCheckpoint(0, 1.8, -2.5, 0);
+    this.addBridge(0, 1.8, -10.5, 3.4, 8);
+    this.addPlatform(0, 2.2, -17.5, 6, 5, this.matPlatformAlt);
+    this.addPad(0, 2.2, -18.5, 'bounce');
+    this.addPlatform(3.5, 5.8, -24.5, 4.6, 4.6);
+    this.addPlatform(0, 5.2, -30.5, 2.2, 8, this.matBeam);
+    this.addWindZone(0, 7, -30.5, 10, 6, 9, new THREE.Vector3(7, 0, 0));
+    this.addPlatform(-3, 5.6, -38, 6.5, 5.5);
+    this.addCheckpoint(-4, 5.6, -37, 0);
+    this.addStar(0, 7.4, -34);
+    this.addBlinkPlatform(0.5, 6.0, -44.5, 0, 4.4);
+    this.addBlinkPlatform(3.5, 6.4, -49, 0.35, 4.4);
+    this.addPlatform(3, 6.8, -55.5, 6.5, 5.5, this.matPlatformAlt);
+    this.addUpdraft(5, 2, -62, 14);
+    this.addPlatform(0, 11.0, -70, 7, 6);
+    this.addCheckpoint(0, 11.0, -69, 0);
+    this.addBridge(0, 11.0, -77, 3.4, 8);
+    this.addPlatform(0, 11.4, -84, 6, 5, this.matPlatformAlt);
+    this.addGrappleAnchor(-5, 16, -91);
+    this.addPlatform(-5, 11.8, -98, 5.5, 5.5);
+    this.addStar(-5, 13.6, -98);
+    this.addConveyor(-1, 11.4, -105, 5.5, 8, new THREE.Vector3(6, 0, -6));
+    this.addPlatform(3, 11.0, -112.5, 6.5, 5.5);
+    this.addCheckpoint(2, 11.0, -111.5, 0);
+    this.addIcePlatform(0, 10.6, -120, 5, 8);
+    this.addMovingPlatform(-3.5, 10.2, -127, 'x', 3.5, 1.25);
+    this.addPlatform(0, 10.0, -133.5, 6, 5, this.matPlatformAlt);
+    this.addStar(0, 11.8, -136.5);
+    this.addPlatform(0, 10.0, -140, 9, 8, this.matPlatformAlt);
+    this.addFinishRing();
+  }
+
+  /** Level 15: king's road, everything, longest. */
+  private buildCourse15(): void {
+    this.finishPos.set(0, 13.0, -158);
+    this.addPlatform(0, 0, 18, 9, 9);
+    this.addIcePlatform(0, 0.4, 9, 5, 11);
+    this.addConveyor(0, 0.9, -0.5, 5, 8, new THREE.Vector3(0, 0, -9));
+    this.addPlatform(0, 1.4, -7.5, 7, 6);
+    this.addCheckpoint(0, 1.4, -6.5, 0);
+    this.addStar(0, 3.2, -4);
+    this.addWallRunWall(-2.5, 1.4, -17.5, 14);
+    this.addWallRunWall(2.5, 1.4, -17.5, 14);
+    this.addPlatform(0, 2.8, -27.5, 7, 6);
+    this.addCheckpoint(0, 2.8, -26.5, 0);
+    this.addBridge(0, 2.8, -34.5, 3.4, 8);
+    this.addPlatform(0, 3.2, -41.5, 6, 5, this.matPlatformAlt);
+    this.addUpdraft(0, 1, -47, 14);
+    this.addPlatform(0, 9.0, -55, 7, 6);
+    this.addStar(0, 11.5, -51);
+    this.addBlinkPlatform(3.5, 9.4, -61.5, 0, 4.4);
+    this.addBlinkPlatform(0, 9.8, -66, 0.35, 4.4);
+    this.addPlatform(-3, 10.2, -72.5, 6.5, 5.5, this.matPlatformAlt);
+    this.addCheckpoint(-4, 10.2, -71.5, 0);
+    this.addMovingPlatform(0, 12.0, -79, 'y', 2.4, 1.15);
+    this.addPlatform(0, 14.8, -86, 7, 6);
+    this.addPortal(0, 14.8, -87.5, new THREE.Vector3(4, 9.2, -100), 0);
+    this.addPlatform(4, 9.0, -101, 7, 6, this.matPlatformAlt);
+    this.addCheckpoint(3, 9.0, -100, 0);
+    this.addStar(4, 10.8, -101);
+    this.addLowGravZone(0, 13, -114, 24, 16, 24);
+    this.addPlatform(-3, 9.8, -108, 3.6, 3.6);
+    this.addPlatform(3, 11.4, -114, 3.6, 3.6, this.matPlatformAlt);
+    this.addPlatform(-2, 12.8, -120, 3.6, 3.6);
+    this.addPlatform(0, 13.2, -126, 7, 6);
+    this.addCheckpoint(0, 13.2, -125, 0);
+    this.addBridge(0, 13.2, -133, 3.4, 8);
+    this.addPlatform(0, 13.6, -140, 6, 5, this.matPlatformAlt);
+    this.addGrappleAnchor(0, 19, -147);
+    this.addStar(0, 16.5, -147);
+    this.addPlatform(0, 13.0, -158, 10, 9, this.matPlatformAlt);
     this.addFinishRing();
   }
 

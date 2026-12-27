@@ -31,6 +31,7 @@ export class Player {
   private boostTimer = 0;
   public gravityScale = 1;
   public wallRunning = false;
+  public onIce = false;
   public wallSide = 0; // -1 wall on left, +1 wall on right
   public grappleTarget: THREE.Vector3 | null = null;
   private grappleTimer = 0;
@@ -199,8 +200,15 @@ export class Player {
     const speed = (isSprinting ? this.sprintSpeed : this.walkSpeed) *
       (this.boostTimer > 0 ? 1.65 : 1) * this.speedMultiplier;
 
-    this.velocity.x = this.moveDir.x * speed + this.windVelocity.x;
-    this.velocity.z = this.moveDir.z * speed + this.windVelocity.z;
+    if (this.onIce && this.isGrounded) {
+      // Slippery: velocity eases toward input, momentum carries you.
+      const blend = Math.min(1, dt * 1.1);
+      this.velocity.x += (this.moveDir.x * speed - this.velocity.x) * blend;
+      this.velocity.z += (this.moveDir.z * speed - this.velocity.z) * blend;
+    } else {
+      this.velocity.x = this.moveDir.x * speed + this.windVelocity.x;
+      this.velocity.z = this.moveDir.z * speed + this.windVelocity.z;
+    }
     this.windVelocity.multiplyScalar(Math.max(0, 1 - dt * 2.2));
 
     // Wall jump: leap away from the wall.

@@ -241,7 +241,7 @@ export class Game {
     const nextBtn = document.getElementById('btn-next-level');
     nextBtn?.addEventListener('click', () => {
       (nextBtn as HTMLButtonElement).blur();
-      if (this.level < 8) this.loadLevel(this.level + 1);
+      if (this.level < 15) this.loadLevel(this.level + 1);
     });
     window.addEventListener('wheel', (e) => {
       if (this.state === 'playing') {
@@ -531,7 +531,8 @@ export class Game {
     this.ui.showMenu('start');
     const levelNames = ['', '熔岩浮岛', '闪烁平台 + 传送门', '狂风 + 低重力',
       '墙壁跑 + 抓钩（E）', '熔岩长征（长路线）', '狂风峡谷（长路线）',
-      '传送迷宫（长路线）', '终极试炼（超长路线）'];
+      '传送迷宫（长路线）', '终极试炼（超长路线）', '冰封滑道', '传送带工厂',
+      '升降电梯塔', '风扇升空', '霓虹夜市', '熔火之心', '王者之路'];
     this.ui.showToast(`第 ${level} 关：${levelNames[level] ?? ''}`);
   }
 
@@ -627,7 +628,7 @@ export class Game {
     }
     const nextBtn = document.getElementById('btn-next-level');
     if (nextBtn) {
-      nextBtn.classList.toggle('hidden', this.level >= 8);
+      nextBtn.classList.toggle('hidden', this.level >= 15);
       nextBtn.textContent = `▶ 下一关（第 ${this.level + 1} 关）`;
     }
   }
@@ -795,6 +796,24 @@ export class Game {
     if (inLowGrav && !wasLowGrav) this.ui.showToast('🌙 低重力区域，跳得更远！');
     for (const zone of this.world.windZones) {
       if (zone.box.containsPoint(pos)) this.player.applyWind(zone.force, dt);
+    }
+
+    // Ice, conveyors and updraft fans.
+    const wasIce = this.player.onIce;
+    this.player.onIce = this.world.iceZones.some((z) => z.containsPoint(pos));
+    if (this.player.onIce && !wasIce && this.player.isGrounded) {
+      this.ui.showToast('🧊 冰面很滑，小心刹车！');
+    }
+    if (this.player.isGrounded) {
+      for (const zone of this.world.conveyorZones) {
+        if (zone.box.containsPoint(pos)) this.player.applyWind(zone.force, dt * 2.2);
+      }
+    }
+    for (const zone of this.world.updraftZones) {
+      if (zone.containsPoint(pos)) {
+        this.player.velocity.y = Math.max(this.player.velocity.y, 7.5);
+        this.player.isGrounded = false;
+      }
     }
 
     // Bounce / speed pads.

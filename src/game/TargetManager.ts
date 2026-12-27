@@ -67,6 +67,44 @@ export class TargetManager {
       this.addTarget(1.5, 14.4, -136, 1);
       this.addTarget(5.5, 13.2, -133.5, 1);
       this.addTarget(1.5, 12.2, -131.5, 1);
+    } else if (level === 9) {
+      this.addTarget(-4, 5.6, -30.5, 0);
+      this.addTarget(0, 6.8, -33, 0);
+      this.addTarget(4, 5.6, -30.5, 0);
+    } else if (level === 10) {
+      this.addTarget(-4, 5.8, -37, 0);
+      this.addTarget(0, 7.0, -39.5, 0);
+      this.addTarget(4, 5.8, -37, 0);
+      this.addTarget(0, 4.8, -35, 0);
+    } else if (level === 11) {
+      this.addTarget(-4, 19.8, -50, 0);
+      this.addTarget(0, 21.0, -52.5, 0);
+      this.addTarget(4, 19.8, -50, 0);
+    } else if (level === 12) {
+      this.addTarget(-4, 15.2, -31, 0);
+      this.addTarget(0, 16.4, -33.5, 0);
+      this.addTarget(4, 15.2, -31, 0);
+      this.addTarget(0, 14.2, -29, 0);
+    } else if (level === 13) {
+      this.addTarget(-4, 15.2, -69, 0);
+      this.addTarget(0, 16.4, -71.5, 0);
+      this.addTarget(4, 15.2, -69, 0);
+    } else if (level === 14) {
+      this.addTarget(-4, 5.0, -9.5, 0);
+      this.addTarget(0, 6.2, -12, 0);
+      this.addTarget(4, 5.0, -9.5, 0);
+      this.addTarget(-4, 14.2, -76, 1);
+      this.addTarget(0, 15.4, -78.5, 1);
+      this.addTarget(4, 14.2, -76, 1);
+      this.addTarget(0, 13.2, -74, 1);
+    } else if (level === 15) {
+      this.addTarget(-4, 6.0, -33.5, 0);
+      this.addTarget(0, 7.2, -36, 0);
+      this.addTarget(4, 6.0, -33.5, 0);
+      this.addTarget(-4, 16.4, -132, 1);
+      this.addTarget(0, 17.6, -134.5, 1);
+      this.addTarget(4, 16.4, -132, 1);
+      this.addTarget(0, 15.4, -130, 1);
     } else {
       this.addTarget(-4.2, 4.2, -9.5, 0);
       this.addTarget(0, 5.6, -11.5, 0);
