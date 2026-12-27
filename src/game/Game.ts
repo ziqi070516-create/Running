@@ -46,6 +46,9 @@ export class Game {
   private remotePushTilt = 0;
   private lastRaceId = 0;
   private touchMode = false;
+  private finishCountdown = 0; // >0: 10s end-of-race countdown running
+  private lastFinishShown = -1;
+  private raceEnded = false;
   private lastTime = performance.now();
   private isFiring = false;
   // Last mouse position for hover-look (pointer-lock fallback, e.g.
@@ -419,6 +422,15 @@ export class Game {
     this.countdown = 3;
     this.lastCountdownShown = -1;
     this.peerFinishTime = null;
+    this.finishCountdown = 0;
+    this.lastFinishShown = -1;
+    this.raceEnded = false;
+  }
+
+  private startFinishCountdown(): void {
+    if (this.finishCountdown > 0 || this.raceEnded) return;
+    this.finishCountdown = 10;
+    this.lastFinishShown = -1;
   }
 
   private setupOnline(): void {
@@ -484,12 +496,13 @@ export class Game {
           this.ui.showToast('🫸 被对方推了！');
         }
       } else if (msg.type === 'finish') {
+        if (this.peerFinishTime !== null) return; // repeated packet
         this.peerFinishTime = msg.time;
         if (this.finished) {
-          this.ui.showToast(this.elapsed < msg.time
-            ? '🏆 你赢了！' : '🐉 对方先冲线，再接再厉！');
-        } else {
-          this.ui.showToast(`🐉 对方已冲线（${msg.time.toFixed(1)}秒），加油！`);
+          this.endRace(); // both finished
+        } else if (this.state === 'playing') {
+          this.startFinishCountdown();
+          this.ui.showToast(`🐉 对方已冲线（${msg.time.toFixed(1)}秒）！10 秒内冲线！`);
         }
       }
     };
@@ -655,6 +668,9 @@ export class Game {
     this.starsCollected = 0;
     this.falls = 0;
     this.finished = false;
+    this.finishCountdown = 0;
+    this.lastFinishShown = -1;
+    this.raceEnded = false;
     this.world.reset();
     this.targets.reset();
     this.weapon.reset();
@@ -680,6 +696,41 @@ export class Game {
 
   private finishRun(): void {
     this.finished = true;
+    if (this.net.connected && !this.raceEnded) {
+      // Online: stay in the world, freeze my clock, start the 10s
+      // end-of-race countdown. Level ends when it expires or when
+      // both racers have finished.
+      const finishMsg = { type: 'finish' as const, time: this.elapsed };
+      this.net.send(finishMsg);
+      window.setTimeout(() => this.net.send(finishMsg), 600);
+      window.setTimeout(() => this.net.send(finishMsg), 1400);
+      if (this.peerFinishTime !== null) {
+        this.endRace();
+      } else {
+        this.startFinishCountdown();
+        this.ui.showToast('🏁 你先冲线！对方 10 秒内未冲线则你获胜');
+      }
+      return;
+    }
+    this.showGameOver();
+  }
+
+  private endRace(): void {
+    if (this.raceEnded) return;
+    this.raceEnded = true;
+    this.finishCountdown = 0;
+    this.showGameOver();
+    if (this.finished && this.peerFinishTime !== null) {
+      this.ui.showToast(this.elapsed < this.peerFinishTime
+        ? '🏆 你赢了！' : '🐉 对方先冲线，再接再厉！');
+    } else if (this.finished) {
+      this.ui.showToast('🏆 你赢了！对方未在 10 秒内冲线');
+    } else {
+      this.ui.showToast('⏰ 10 秒到，你未冲线，对方获胜');
+    }
+  }
+
+  private showGameOver(): void {
     this.state = 'gameover';
     document.body.classList.remove('playing');
     this.setCursorHidden(false);
@@ -689,21 +740,12 @@ export class Game {
     let best = 0;
     try {
       best = Number(localStorage.getItem(`parkour-best-time-${this.level}`) || 0);
-      if (!best || this.elapsed < best) {
+      if (this.finished && (!best || this.elapsed < best)) {
         best = this.elapsed;
         localStorage.setItem(`parkour-best-time-${this.level}`, String(best));
       }
     } catch { /* storage unavailable */ }
     this.ui.showMenu('gameover', this.elapsed, this.starsCollected, best);
-    if (this.net.connected) {
-      this.net.send({ type: 'finish', time: this.elapsed });
-      if (this.peerFinishTime !== null) {
-        this.ui.showToast(this.elapsed < this.peerFinishTime
-          ? '🏆 你赢了！' : '🐉 对方先冲线，再接再厉！');
-      } else {
-        this.ui.showToast('🏁 你先冲线，等对方完成…');
-      }
-    }
     const nextBtn = document.getElementById('btn-next-level');
     if (nextBtn) {
       nextBtn.classList.toggle('hidden', this.level >= 15);
@@ -800,7 +842,18 @@ export class Game {
       }
       if (this.countdown <= 0) this.ui.showToast('🏁 出发！');
     } else if (this.state === 'playing') {
-      this.elapsed += dt;
+      if (!this.finished) this.elapsed += dt;
+      if (this.finishCountdown > 0 && !this.raceEnded) {
+        this.finishCountdown -= dt;
+        const shown = Math.ceil(this.finishCountdown);
+        if (shown !== this.lastFinishShown && shown > 0 && shown <= 10) {
+          this.lastFinishShown = shown;
+          this.ui.showToast(this.finished
+            ? `⏱️ 对方剩余 ${shown} 秒…`
+            : `⏱️ 剩余 ${shown} 秒，快冲线！`);
+        }
+        if (this.finishCountdown <= 0) this.endRace();
+      }
       this.player.setTouchMove(
         this.touchControls.moveX,
         this.touchControls.moveY,
