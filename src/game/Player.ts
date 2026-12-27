@@ -116,7 +116,7 @@ export class Player {
     this.yaw = yaw;
     this.pitch = 0;
     this.isGrounded = false;
-    this.jumpBuffer = 0;
+    this.clearInputs();
     this.syncCamera();
   }
 

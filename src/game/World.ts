@@ -561,10 +561,10 @@ export class World {
     this.addBridge(-1, 7.0, -81.5, 3.4, 8);
     this.addPlatform(1, 7.4, -88.5, 6, 5, this.matPlatformAlt);
     this.addPortal(1, 7.4, -88.5, new THREE.Vector3(-4, 10.3, -105), 0);
-    this.addPlatform(-4, 10.0, -105, 6, 6);
+    this.addPlatform(-4, 10.0, -105, 8.5, 8.5);
     this.addCheckpoint(-5, 10.0, -104, 0);
     this.addStar(-4, 11.8, -105);
-    this.addPlatform(0, 9.2, -111, 3.6, 3.6);
+    this.addPlatform(0, 9.4, -110.5, 4.2, 4.2);
     this.addPlatform(3.5, 8.6, -116, 3.6, 3.6, this.matPlatformAlt);
     this.addBlinkPlatform(0, 8.2, -121, 0, 4.4);
     this.addPlatform(0, 8.0, -127, 6.5, 5.5);
@@ -812,7 +812,7 @@ export class World {
         }
       }
     }
-    for (const portal of this.portals) portal.ring.rotation.y += dt * 2.2;
+    for (const portal of this.portals) portal.ring.rotation.z += dt * 0.8;
     this.scene.traverse((obj) => {
       if (obj.name === 'grapple-anchor') obj.rotation.y += dt * 2.4;
     });
