@@ -7,6 +7,7 @@ export type NetMessage =
   | { type: 'start'; level: number }
   | { type: 'finish'; time: number }
   | { type: 'level'; level: number }
+  | { type: 'push'; dx: number; dz: number; power: number }
   | { type: 'bye' };
 
 export type NetStatus = 'idle' | 'waiting' | 'connecting' | 'connected' | 'error';

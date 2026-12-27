@@ -765,6 +765,15 @@ html, body {
   background: radial-gradient(circle at 35% 30%, rgba(192,132,252,0.8), rgba(126,34,206,0.66));
   border: 2px solid rgba(233,213,255,0.85);
 }
+#btn-push {
+  right: 8px; bottom: 174px;
+  width: 58px; height: 58px;
+  color: #fff;
+  background: radial-gradient(circle at 35% 30%, rgba(244,114,182,0.85), rgba(190,24,93,0.7));
+  border: 2px solid rgba(251,207,232,0.9);
+}
+#touch-actions #btn-push { display: none; }
+body.online #touch-actions #btn-push { display: flex; }
 #touch-actions .touch-btn:active,
 #touch-actions .touch-btn.active {
   transform: scale(0.92);
@@ -780,6 +789,7 @@ html, body {
   #btn-grapple { bottom: 96px; }
   #btn-switch { right: 68px; bottom: 82px; }
   #btn-reload { right: 124px; bottom: 82px; }
+  #btn-push { width: 52px; height: 52px; bottom: 154px; }
   .btn-icon { font-size: 17px; }
   #btn-fire .btn-icon { font-size: 23px; }
   .btn-label { font-size: 10px; }

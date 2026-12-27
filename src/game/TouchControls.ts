@@ -7,6 +7,7 @@ export interface TouchCallbacks {
   onPause: () => void;
   onSwitch: () => void;
   onGrapple: () => void;
+  onPush: () => void;
 }
 
 export class TouchControls {
@@ -26,6 +27,7 @@ export class TouchControls {
   private readonly btnPause = document.getElementById('btn-pause') as HTMLButtonElement;
   private readonly btnSwitch = document.getElementById('btn-switch') as HTMLButtonElement;
   private readonly btnGrapple = document.getElementById('btn-grapple') as HTMLButtonElement;
+  private readonly btnPush = document.getElementById('btn-push') as HTMLButtonElement;
 
   private readonly callbacks: TouchCallbacks;
   private readonly maxRadius = 42;
@@ -226,6 +228,14 @@ export class TouchControls {
     this.btnGrapple.addEventListener('click', (e) => {
       e.preventDefault();
       this.callbacks.onGrapple();
+    });
+    this.btnPush.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      this.callbacks.onPush();
+    }, { passive: false });
+    this.btnPush.addEventListener('click', (e) => {
+      e.preventDefault();
+      this.callbacks.onPush();
     });
   }
 

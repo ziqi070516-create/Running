@@ -42,6 +42,8 @@ export class Game {
   private lastPointerType = 'mouse';
   private avatarAnimTime = 0;
   private portalCooldown = 0;
+  private pushCooldown = 0;
+  private remotePushTilt = 0;
   private lastTime = performance.now();
   private isFiring = false;
   // Last mouse position for hover-look (pointer-lock fallback, e.g.
@@ -105,6 +107,9 @@ export class Game {
       },
       onGrapple: () => {
         if (this.state === 'playing') this.tryGrapple();
+      },
+      onPush: () => {
+        if (this.state === 'playing') this.tryPush();
       },
     });
 
@@ -260,6 +265,7 @@ export class Game {
         if (digit >= 0) this.switchWeapon(digit);
         if (e.code === 'KeyQ') this.switchWeapon(this.weapon.currentIndex + 1);
         if (e.code === 'KeyE') this.tryGrapple();
+        if (e.code === 'KeyV') this.tryPush();
       }
       if (e.code === 'KeyF' && !e.repeat) {
         this.toggleFullscreen();
@@ -449,6 +455,11 @@ export class Game {
         this.resetGame();
         this.enterPlayingState(this.lastPointerType === 'touch');
         this.beginCountdown();
+      } else if (msg.type === 'push') {
+        if (this.state === 'playing' && this.countdown <= 0) {
+          this.player.applyPush(msg.dx, msg.dz, msg.power);
+          this.ui.showToast('🫸 被对方推了！');
+        }
       } else if (msg.type === 'finish') {
         this.peerFinishTime = msg.time;
         if (this.finished) {
@@ -490,6 +501,7 @@ export class Game {
   }
 
   private updateRemoteAvatar(dt: number): void {
+    document.body.classList.toggle('online', this.net.connected);
     if (!this.remoteAvatar) return;
     this.remoteAvatar.visible = this.net.connected;
     if (!this.net.connected) return;
@@ -506,7 +518,11 @@ export class Game {
     this.avatarAnimTime += dt * (dist > 0.05 ? 11 : 2.5);
     const t = this.avatarAnimTime;
     const body = this.remoteAvatar.children[0];
-    if (body) body.position.y = 0.62 + Math.abs(Math.sin(t)) * 0.07;
+    if (this.remotePushTilt > 0) this.remotePushTilt = Math.max(0, this.remotePushTilt - dt * 2.2);
+    if (body) {
+      body.position.y = 0.62 + Math.abs(Math.sin(t)) * 0.07;
+      body.rotation.x = -this.remotePushTilt * 0.55;
+    }
     for (const name of ['wing-l', 'wing-r']) {
       const wing = this.remoteAvatar.getObjectByName(name);
       if (wing) wing.rotation.x = 0.5 + Math.sin(t * 1.6) * 0.55;
@@ -515,6 +531,39 @@ export class Game {
       const arm = this.remoteAvatar.getObjectByName(name);
       if (arm) arm.rotation.x = Math.sin(t + phase) * 0.7;
     }
+  }
+
+  /** Online shove: knock the other racer sideways/back if close enough. */
+  private tryPush(): void {
+    if (!this.net.connected || this.countdown > 0) return;
+    if (this.pushCooldown > 0) return;
+    const me = this.player.position;
+    const dx = this.remoteTarget.x - me.x;
+    const dz = this.remoteTarget.z - me.z;
+    const dy = Math.abs(this.remoteTarget.y - me.y);
+    const dist = Math.hypot(dx, dz);
+    if (dist > 3.4 || dy > 2.6) {
+      this.ui.showToast('🫸 太远了，靠近对方再推');
+      return;
+    }
+    // Must roughly face the opponent (or be point-blank).
+    const fx = -Math.sin(this.player.yaw);
+    const fz = -Math.cos(this.player.yaw);
+    const dot = dist > 0.01 ? (dx * fx + dz * fz) / dist : 1;
+    if (dot < 0.15 && dist > 1.5) {
+      this.ui.showToast('🫸 面对对方才能推');
+      return;
+    }
+    this.pushCooldown = 1.1;
+    // Push direction: mostly away from me, blended with facing.
+    let px = (dist > 0.01 ? dx / dist : fx) * 0.75 + fx * 0.45;
+    let pz = (dist > 0.01 ? dz / dist : fz) * 0.75 + fz * 0.45;
+    const len = Math.hypot(px, pz) || 1;
+    px /= len; pz /= len;
+    const power = 10.5;
+    this.net.send({ type: 'push', dx: px, dz: pz, power });
+    this.remotePushTilt = 1;
+    this.ui.showToast('🫸 推！');
   }
 
   private loadLevel(level: number): void {
@@ -728,6 +777,19 @@ export class Game {
 
       this.applyEdgeTurn(dt);
       if (carry.lengthSq() > 0) this.player.position.add(carry);
+      if (this.pushCooldown > 0) this.pushCooldown = Math.max(0, this.pushCooldown - dt);
+      // Gentle body separation so racers cannot stand inside each other.
+      if (this.net.connected) {
+        const me = this.player.position;
+        const dx = me.x - this.remoteTarget.x;
+        const dz = me.z - this.remoteTarget.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist > 0.01 && dist < 0.95 && Math.abs(me.y - this.remoteTarget.y) < 1.8) {
+          const pushOut = (0.95 - dist) * 0.6;
+          me.x += (dx / dist) * pushOut;
+          me.z += (dz / dist) * pushOut;
+        }
+      }
       this.player.update(dt, this.world.colliders);
       this.updateParkour();
 

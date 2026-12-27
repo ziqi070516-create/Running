@@ -40,6 +40,8 @@ export class Player {
   private teleportGrace = 0;
   public speedMultiplier = 1;
   private windVelocity = new THREE.Vector3();
+  private pushVelocity = new THREE.Vector3();
+  private shakeTimer = 0;
   // Lets a jump pressed slightly before landing still register.
   private jumpBuffer = 0;
   private readonly mapHalfSize: number;
@@ -120,6 +122,7 @@ export class Player {
     this.isGrounded = false;
     this.clearInputs();
     this.windVelocity.set(0, 0, 0);
+    this.pushVelocity.set(0, 0, 0);
     this.teleportGrace = 0;
     this.syncCamera();
   }
@@ -128,6 +131,15 @@ export class Player {
     this.velocity.y = power;
     this.isGrounded = false;
     this.jumpBuffer = 0;
+  }
+
+  /** Shoved by the other racer: horizontal impulse + small hop + shake. */
+  public applyPush(dx: number, dz: number, power: number): void {
+    this.pushVelocity.x += dx * power;
+    this.pushVelocity.z += dz * power;
+    this.velocity.y = Math.max(this.velocity.y, 3.4);
+    this.isGrounded = false;
+    this.shakeTimer = 0.35;
   }
 
   public applyWind(force: THREE.Vector3, dt: number): void {
@@ -205,11 +217,15 @@ export class Player {
       const blend = Math.min(1, dt * 0.55);
       this.velocity.x += (this.moveDir.x * speed - this.velocity.x) * blend;
       this.velocity.z += (this.moveDir.z * speed - this.velocity.z) * blend;
+      this.velocity.x += this.pushVelocity.x;
+      this.velocity.z += this.pushVelocity.z;
     } else {
-      this.velocity.x = this.moveDir.x * speed + this.windVelocity.x;
-      this.velocity.z = this.moveDir.z * speed + this.windVelocity.z;
+      this.velocity.x = this.moveDir.x * speed + this.windVelocity.x + this.pushVelocity.x;
+      this.velocity.z = this.moveDir.z * speed + this.windVelocity.z + this.pushVelocity.z;
     }
     this.windVelocity.multiplyScalar(Math.max(0, 1 - dt * 2.2));
+    this.pushVelocity.multiplyScalar(Math.max(0, 1 - dt * 2.6));
+    if (this.shakeTimer > 0) this.shakeTimer = Math.max(0, this.shakeTimer - dt);
 
     // Wall jump: leap away from the wall.
     if (this.wallRunning && !this.isGrounded && this.jumpBuffer > 0) {
@@ -342,7 +358,8 @@ export class Player {
     );
     this.camera.rotation.y = this.yaw;
     this.camera.rotation.x = this.pitch;
-    const targetRoll = this.wallRunning && !this.isGrounded ? this.wallSide * 0.28 : 0;
+    const shake = this.shakeTimer > 0 ? Math.sin(performance.now() * 0.09) * 0.09 * (this.shakeTimer / 0.35) : 0;
+    const targetRoll = (this.wallRunning && !this.isGrounded ? this.wallSide * 0.28 : 0) + shake;
     this.roll += (targetRoll - this.roll) * 0.12;
     this.camera.rotation.z = this.roll;
   }
