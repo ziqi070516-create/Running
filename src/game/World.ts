@@ -501,8 +501,8 @@ export class World {
     this.addPlatform(0, 0, 18, 9, 9);
     this.addPlatform(0, 0.4, 12, 4, 4, this.matPlatformAlt);
     // Wall-run corridor: sprint, jump toward the red wall, keep running.
-    this.addWallRunWall(-2.3, 0.4, 2, 16);
-    this.addWallRunWall(2.3, 0.4, 2, 16);
+    this.addWallRunWall(-2.5, 0.4, 2, 16);
+    this.addWallRunWall(2.5, 0.4, 2, 16);
     this.addStar(0, 3.4, 2);
     this.addPlatform(0, 1.6, -11.5, 7, 6);
     this.addCheckpoint(0, 1.6, -10.5, 0);

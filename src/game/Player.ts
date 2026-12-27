@@ -193,10 +193,9 @@ export class Player {
     this.windVelocity.multiplyScalar(Math.max(0, 1 - dt * 2.2));
 
     // Wall jump: leap away from the wall.
-    if (this.wallRunning && !this.isGrounded &&
-        (this.keys.has('Space') || this.jumpBuffer > 0)) {
-      this.velocity.y = this.jumpSpeed * 1.05;
-      this.windVelocity.x += -this.wallSide * 7;
+    if (this.wallRunning && !this.isGrounded && this.jumpBuffer > 0) {
+      this.velocity.y = this.jumpSpeed * 0.92;
+      this.windVelocity.x = -this.wallSide * 3.4;
       this.jumpBuffer = 0;
       this.wallRunning = false;
     }
