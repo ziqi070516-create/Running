@@ -396,6 +396,7 @@ export function setDefaultCharacterDetail(high: boolean): void {
 
 /** Show/hide fine detail (whiskers, stripes, toe beans) on an avatar. */
 export function setCharacterDetail(avatar: THREE.Group, high: boolean): void {
+  if (avatar.userData.aiModel) return; // procedural detail is gone
   avatar.traverse((obj) => {
     if (obj.userData.detailHigh) obj.visible = high;
   });
@@ -451,11 +452,13 @@ function loadZaizaiModel(): Promise<THREE.Group> {
 function attachZaizaiModel(avatar: THREE.Group, root: THREE.Group): void {
   loadZaizaiModel().then((model) => {
     const ai = model.clone(true);
-    // Hide the procedural body parts; keep sprint trail + cosmetics.
-    for (const child of root.children) {
+    // Remove procedural body parts outright (hiding was not enough:
+    // setCharacterDetail re-showed detailHigh stripes, which then
+    // floated beside the AI cat). Keep sprint trail + cosmetics.
+    for (const child of [...root.children]) {
       if (child.name !== 'sprint-trail' &&
           !child.name.startsWith('cosmetic-')) {
-        child.visible = false;
+        root.remove(child);
       }
     }
     root.add(ai);
