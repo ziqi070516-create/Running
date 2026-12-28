@@ -2,8 +2,10 @@ import mqtt, { type MqttClient } from 'mqtt';
 import Peer, { type DataConnection } from 'peerjs';
 
 export type NetMessage =
-  | { type: 'hello'; name: string; character?: string }
-  | { type: 'state'; x: number; y: number; z: number; yaw: number; level: number; elapsed: number; raceId?: number; countdown?: number; events?: string[] }
+  | { type: 'hello'; name: string; character?: string; cosmetic?: string }
+  // weapon/aim/fire: held-weapon display on the remote cat. Optional so
+  // older builds (no fields) still parse; receivers default to rifle.
+  | { type: 'state'; x: number; y: number; z: number; yaw: number; level: number; elapsed: number; raceId?: number; countdown?: number; events?: string[]; weapon?: string; aim?: boolean; fire?: boolean }
   | { type: 'start'; level: number; raceId?: number; msUntilStart?: number }
   | { type: 'finish'; time: number; msUntilEnd?: number }
   | { type: 'level'; level: number }
@@ -40,6 +42,8 @@ export class Net {
   public peerName = '';
   public myCharacter = 'zaizai';
   public peerCharacter = 'kiki';
+  public myCosmetic = 'none';
+  public peerCosmetic = 'none';
 
   public onStatus: (status: NetStatus, detail: string) => void = () => {};
   public onMessage: (msg: NetMessage) => void = () => {};
@@ -101,7 +105,7 @@ export class Net {
       client.subscribe(listenTopic, { qos: 0 });
       // Announce ourselves repeatedly until the peer answers, so join
       // order does not matter.
-      const announce = () => this.send({ type: 'hello', name: this.myName, character: this.myCharacter });
+      const announce = () => this.send({ type: 'hello', name: this.myName, character: this.myCharacter, cosmetic: this.myCosmetic });
       announce();
       this.helloTimer = setInterval(() => {
         if (!this.peerSeen) announce();
@@ -140,11 +144,12 @@ export class Net {
     if (msg.type === 'hello') {
       this.peerName = msg.name;
       if (msg.character) this.peerCharacter = msg.character;
+      if (msg.cosmetic) this.peerCosmetic = msg.cosmetic;
       if (!this.peerSeen) {
         this.peerSeen = true;
         if (this.helloTimer) { clearInterval(this.helloTimer); this.helloTimer = null; }
         this.setStatus('connected', '已连接！');
-        this.send({ type: 'hello', name: this.myName, character: this.myCharacter });
+        this.send({ type: 'hello', name: this.myName, character: this.myCharacter, cosmetic: this.myCosmetic });
         this.onConnected();
       }
     } else if (msg.type === 'bye') {
@@ -164,7 +169,7 @@ export class Net {
       const bind = (conn: DataConnection) => {
         this.peerConn = conn;
         conn.on('open', () => {
-          this.send({ type: 'hello', name: this.myName, character: this.myCharacter });
+          this.send({ type: 'hello', name: this.myName, character: this.myCharacter, cosmetic: this.myCosmetic });
         });
         conn.on('data', (data) => this.handleIncoming(data as NetMessage));
         conn.on('close', () => { if (this.peerConn === conn) this.peerConn = null; });

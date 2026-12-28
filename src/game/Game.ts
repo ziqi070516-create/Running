@@ -1,13 +1,14 @@
 import * as THREE from 'three';
 import { World } from './World';
 import { Player } from './Player';
-import { Weapon } from './Weapon';
+import { Weapon, WEAPONS } from './Weapon';
 import { TargetManager } from './TargetManager';
 import { UI } from './UI';
 import { TouchControls } from './TouchControls';
 import { Net } from './Net';
 import { buildNameSprite } from './Nailong';
-import { buildCharacter, type CharacterId } from './Characters';
+import { buildCharacter, setHeldWeapon, setHeldFlash, setCosmetic,
+  makeGhost, COSMETICS, type CharacterId, type CosmeticId } from './Characters';
 import { Effects } from './Effects';
 import { Sound } from './Sound';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
@@ -62,6 +63,18 @@ export class Game {
   private shotgunBoostAirCount = 0;
   private sniperGateToastAt = 0;
   private remotePushTilt = 0;
+  private remoteWeapon = 'rifle';
+  private remoteAiming = false;
+  private remoteFiring = false;
+  private remoteFlashTimer = 0;
+  // Ghost replay (step 4): best single-player run per level.
+  private ghostAvatar: THREE.Group | null = null;
+  private ghostData: { time: number; samples: number[][] } | null = null;
+  private ghostEnabled = true;
+  private ghostAnimTime = 0;
+  private ghostPrevPos = new THREE.Vector3();
+  private recordSamples: number[][] = [];
+  private recordTimer = 0;
   private lastRaceId = 0;
   private startResendTimer: ReturnType<typeof setInterval> | null = null;
   private touchMode = false;
@@ -184,6 +197,7 @@ export class Game {
     });
 
     this.loadSettings();
+    this.loadGhost(this.level);
     this.migrateSave();
     this.resetGame();
     this.syncUI();
@@ -205,6 +219,11 @@ export class Game {
       if (q === 'high' || q === 'medium' || q === 'low' || q === 'auto') this.qualitySetting = q;
       const t = localStorage.getItem('parkour-touch');
       if (t === 'on' || t === 'off' || t === 'auto') this.touchOverride = t;
+      const cosmetic = localStorage.getItem('parkour-cosmetic');
+      if (cosmetic && COSMETICS.some((c) => c.id === cosmetic)) {
+        this.net.myCosmetic = cosmetic;
+      }
+      this.ghostEnabled = localStorage.getItem('parkour-ghost') !== 'off';
     } catch { /* storage unavailable */ }
     this.applyQuality();
   }
@@ -270,6 +289,15 @@ export class Game {
       touch.addEventListener('change', () => {
         this.touchOverride = touch.value as 'auto' | 'on' | 'off';
         try { localStorage.setItem('parkour-touch', touch.value); } catch { /* ignore */ }
+      });
+    }
+    const ghostSel = document.getElementById('setting-ghost') as HTMLSelectElement | null;
+    if (ghostSel) {
+      ghostSel.value = this.ghostEnabled ? 'on' : 'off';
+      ghostSel.addEventListener('change', () => {
+        this.ghostEnabled = ghostSel.value === 'on';
+        try { localStorage.setItem('parkour-ghost', ghostSel.value); } catch { /* ignore */ }
+        if (!this.ghostEnabled && this.ghostAvatar) this.ghostAvatar.visible = false;
       });
     }
     const soundSel = document.getElementById('setting-sound') as HTMLSelectElement | null;
@@ -968,6 +996,8 @@ export class Game {
       if (!this.remoteAvatar) {
         this.remoteAvatar = buildCharacter((this.net.peerCharacter as CharacterId) || 'zaizai');
         this.remoteAvatar.userData.character = this.net.peerCharacter;
+        setHeldWeapon(this.remoteAvatar, this.remoteWeapon);
+        setCosmetic(this.remoteAvatar, this.net.peerCosmetic);
         this.remoteAvatar.position.copy(this.remoteTarget);
         this.scene.add(this.remoteAvatar);
       }
@@ -988,6 +1018,10 @@ export class Game {
           this.remoteAvatar.position.copy(pos);
           this.scene.add(this.remoteAvatar);
         }
+        if (this.remoteAvatar) {
+          setHeldWeapon(this.remoteAvatar, this.remoteWeapon);
+          setCosmetic(this.remoteAvatar, msg.cosmetic ?? this.net.peerCosmetic);
+        }
         if (this.remoteAvatar && !this.remoteAvatar.getObjectByName('name-label')) {
           const label = buildNameSprite(msg.name, this.net.isHost ? '#c4b5fd' : '#ffb37a');
           label.name = 'name-label';
@@ -996,6 +1030,17 @@ export class Game {
       } else if (msg.type === 'state') {
         this.remoteTarget.set(msg.x, msg.y, msg.z);
         this.remoteYaw = msg.yaw;
+        // Held weapon + aim/fire pose. Older builds send none of these:
+        // keep the rifle default instead of crashing or hiding the gun.
+        const weapon = msg.weapon ?? 'rifle';
+        if (weapon !== this.remoteWeapon) {
+          this.remoteWeapon = weapon;
+          if (this.remoteAvatar) {
+            this.remoteWeapon = setHeldWeapon(this.remoteAvatar, weapon);
+          }
+        }
+        this.remoteAiming = !!msg.aim;
+        this.remoteFiring = !!msg.fire;
         // Host: guest state carrying our raceId proves it entered the
         // race, so stop resending start.
         if (this.net.isHost && msg.raceId && msg.raceId === this.lastRaceId &&
@@ -1068,13 +1113,16 @@ export class Game {
       btn.addEventListener('click', () => {
         (btn as HTMLButtonElement).blur();
         this.net.myCharacter = (btn as HTMLElement).dataset.character || 'zaizai';
+        this.rebuildGhostAvatar();
         document.querySelectorAll('.character-btn').forEach((b) =>
           b.classList.toggle('active', b === btn));
         if (this.net.connected) {
-          this.net.send({ type: 'hello', name: myName(), character: this.net.myCharacter });
+          this.net.send({ type: 'hello', name: myName(),
+            character: this.net.myCharacter, cosmetic: this.net.myCosmetic });
         }
       });
     });
+    this.setupCosmeticButtons(myName);
     document.getElementById('btn-create-room')?.addEventListener('click', (e) => {
       (e.currentTarget as HTMLButtonElement).blur();
       this.net.createRoom(myName());
@@ -1167,6 +1215,153 @@ export class Game {
     }
     const trail = this.remoteAvatar.getObjectByName('sprint-trail');
     if (trail) trail.visible = sprinting;
+    // Held weapon: bob with the body, raise to eye level when aiming,
+    // muzzle flash flickers while the peer holds the trigger.
+    const mount = this.remoteAvatar.getObjectByName('held-weapon');
+    if (mount) {
+      const target = this.remoteAiming
+        ? new THREE.Vector3(0.32, 1.26, -0.34)
+        : new THREE.Vector3(0.5, 0.82 + (body ? body.position.y - 0.62 : 0), -0.22);
+      mount.position.lerp(target, Math.min(1, dt * 12));
+      mount.rotation.x = this.remoteAiming ? 0.04 : -0.05;
+    }
+    if (this.remoteAiming) {
+      const arm = this.remoteAvatar.getObjectByName('arm-r');
+      if (arm) arm.rotation.x = -1.3;
+    }
+    this.remoteFlashTimer -= dt;
+    if (this.remoteFiring && this.remoteFlashTimer <= 0) {
+      this.remoteFlashTimer = 0.09;
+      setHeldFlash(this.remoteAvatar, true);
+    } else if (this.remoteFlashTimer <= 0.045) {
+      setHeldFlash(this.remoteAvatar, false);
+    }
+  }
+
+  /** Cumulative level-rating stars (cosmetic unlock currency, max 45). */
+  private totalStars(): number {
+    let total = 0;
+    try {
+      for (let level = 1; level <= 15; level++) {
+        total += Number(localStorage.getItem(`parkour-rating-${level}`) || 0);
+      }
+    } catch { /* storage unavailable */ }
+    return total;
+  }
+
+  private setupCosmeticButtons(myName: () => string): void {
+    document.querySelectorAll('.cosmetic-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        (btn as HTMLButtonElement).blur();
+        const id = (btn as HTMLElement).dataset.cosmetic as CosmeticId;
+        const spec = COSMETICS.find((c) => c.id === id);
+        if (!spec) return;
+        if (this.totalStars() < spec.stars) {
+          this.ui.showToast(`🔒 ${spec.label} 需要累计 ⭐${spec.stars}（当前 ⭐${this.totalStars()}）`);
+          return;
+        }
+        this.net.myCosmetic = id;
+        try { localStorage.setItem('parkour-cosmetic', id); } catch { /* ignore */ }
+        this.updateCosmeticButtons();
+        this.rebuildGhostAvatar();
+        if (this.net.connected) {
+          this.net.send({ type: 'hello', name: myName(),
+            character: this.net.myCharacter, cosmetic: id });
+        }
+      });
+    });
+    this.updateCosmeticButtons();
+  }
+
+  private updateCosmeticButtons(): void {
+    const stars = this.totalStars();
+    const label = document.getElementById('cosmetic-stars');
+    if (label) label.textContent = `⭐${stars}`;
+    document.querySelectorAll('.cosmetic-btn').forEach((btn) => {
+      const el = btn as HTMLElement;
+      const spec = COSMETICS.find((c) => c.id === el.dataset.cosmetic);
+      if (!spec) return;
+      const locked = stars < spec.stars;
+      el.classList.toggle('locked', locked);
+      el.classList.toggle('active', this.net.myCosmetic === spec.id);
+      el.textContent = locked ? `🔒 ${spec.label} ⭐${spec.stars}` : spec.label;
+    });
+  }
+
+  // ---- Ghost replay: record my best single-player run per level ----
+  private loadGhost(level: number): void {
+    this.ghostData = null;
+    try {
+      const raw = localStorage.getItem(`parkour-ghost-${level}`);
+      if (raw) {
+        const data = JSON.parse(raw) as { time: number; samples: number[][] };
+        if (data && data.samples?.length > 1 && data.time > 0) this.ghostData = data;
+      }
+    } catch { /* corrupt ghost: ignore */ }
+    this.rebuildGhostAvatar();
+  }
+
+  private rebuildGhostAvatar(): void {
+    if (this.ghostAvatar) this.scene.remove(this.ghostAvatar);
+    this.ghostAvatar = buildCharacter(this.net.myCharacter as CharacterId);
+    setCosmetic(this.ghostAvatar, this.net.myCosmetic);
+    makeGhost(this.ghostAvatar);
+    this.ghostAvatar.visible = false;
+    this.scene.add(this.ghostAvatar);
+  }
+
+  private updateGhost(dt: number): void {
+    if (!this.ghostAvatar) return;
+    const show = this.ghostEnabled && !this.net.connected &&
+      this.state === 'playing' && !this.finished && this.ghostData !== null &&
+      this.elapsed <= this.ghostData.time + 0.3;
+    this.ghostAvatar.visible = show;
+    if (!show || !this.ghostData) return;
+    const samples = this.ghostData.samples;
+    const t = Math.max(0, this.elapsed);
+    // Binary search the bracketing samples, then interpolate.
+    let lo = 0, hi = samples.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (samples[mid][0] < t) lo = mid + 1; else hi = mid;
+    }
+    const b = samples[lo];
+    const a = samples[Math.max(0, lo - 1)];
+    const span = Math.max(0.001, b[0] - a[0]);
+    const k = Math.min(1, Math.max(0, (t - a[0]) / span));
+    const pos = this.ghostAvatar.position;
+    pos.set(a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k,
+      a[3] + (b[3] - a[3]) * k);
+    let yawDiff = b[4] - a[4];
+    while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+    while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+    this.ghostAvatar.rotation.y = a[4] + yawDiff * k;
+    setHeldWeapon(this.ghostAvatar, WEAPONS[b[5]]?.id ?? 'rifle');
+    // Simple run pose from ghost speed.
+    const speed = dt > 0 ? pos.distanceTo(this.ghostPrevPos) / dt : 0;
+    this.ghostPrevPos.copy(pos);
+    this.ghostAnimTime += dt * (speed > 0.4 ? 11 : 2.5);
+    const body = this.ghostAvatar.children[0];
+    if (body) body.position.y = 0.62 + Math.abs(Math.sin(this.ghostAnimTime)) * 0.04;
+    for (const [name, phase] of [['arm-l', 0], ['arm-r', Math.PI]] as const) {
+      const arm = this.ghostAvatar.getObjectByName(name);
+      if (arm) arm.rotation.x = Math.sin(this.ghostAnimTime + phase) * 0.7;
+    }
+    const tail = this.ghostAvatar.getObjectByName('tail');
+    if (tail) tail.rotation.z = 1.2 + Math.sin(this.ghostAnimTime * 0.9) * 0.32;
+  }
+
+  private saveGhostIfBest(): void {
+    if (!this.finished || this.net.connected || this.recordSamples.length < 10) return;
+    if (this.ghostData && this.elapsed >= this.ghostData.time) return;
+    try {
+      localStorage.setItem(`parkour-ghost-${this.level}`, JSON.stringify({
+        time: Math.round(this.elapsed * 100) / 100,
+        samples: this.recordSamples,
+      }));
+      this.ghostData = { time: this.elapsed, samples: this.recordSamples };
+      this.ui.showToast('👻 新纪录！幽灵已更新，下局和自己竞速');
+    } catch { /* storage full/unavailable */ }
   }
 
   /** Online shove: knock the other racer sideways/back if close enough. */
@@ -1208,6 +1403,7 @@ export class Game {
     const oldScene = this.scene;
     oldScene.remove(this.camera);
     if (this.remoteAvatar) oldScene.remove(this.remoteAvatar);
+    if (this.ghostAvatar) oldScene.remove(this.ghostAvatar);
     this.grappleLine = null;
     this.scene = new THREE.Scene();
     this.scene.add(this.camera);
@@ -1219,6 +1415,7 @@ export class Game {
     this.applyQuality();
     World.disposeScene(oldScene);
     if (this.remoteAvatar) this.scene.add(this.remoteAvatar);
+    this.loadGhost(level);
     if (this.net.connected && this.net.isHost) {
       this.net.send({ type: 'level', level });
     }
@@ -1319,6 +1516,8 @@ export class Game {
     this.raceEnded = false;
     this.triggeredEvents.clear();
     this.pendingEvents.clear();
+    this.recordSamples = [];
+    this.recordTimer = 0;
     this.routePro = false;
     this.setAiming(false);
     this.world.reset();
@@ -1450,6 +1649,8 @@ export class Game {
         }
       }
     } catch { /* storage unavailable */ }
+    this.saveGhostIfBest();
+    this.updateCosmeticButtons();
     this.updateLevelButtons();
     const ratingText = (rating > 0 ? '★'.repeat(rating) + '☆'.repeat(3 - rating) : '未冲线') +
       (this.finished ? ` · ${this.routePro ? '高手路线' : '稳妥路线'}` : '');
@@ -1626,6 +1827,22 @@ export class Game {
     }
 
     this.updateRemoteAvatar(dt);
+    this.updateGhost(dt);
+    // Ghost recording: 10Hz samples of the run clock + pose + weapon.
+    // Single player only; fall penalties jump the clock and the ghost
+    // timeline jumps with it, staying in sync with the recorded run.
+    if (this.state === 'playing' && this.countdown <= 0 && !this.finished &&
+        !this.net.connected) {
+      this.recordTimer -= dt;
+      if (this.recordTimer <= 0) {
+        this.recordTimer = 0.1;
+        const r2 = (v: number) => Math.round(v * 100) / 100;
+        this.recordSamples.push([r2(this.elapsed), r2(this.player.position.x),
+          r2(this.player.position.y), r2(this.player.position.z),
+          r2(this.player.yaw), this.weapon.currentIndex]);
+        if (this.recordSamples.length > 9000) this.recordSamples.shift();
+      }
+    }
 
     if (this.state === 'playing') {
       // Self-heal: a late network message or stray UI toggle must never
@@ -1734,6 +1951,8 @@ export class Game {
           level: this.level, elapsed: this.elapsed,
           raceId: this.lastRaceId, countdown: Math.max(0, this.countdown),
           events: [...this.triggeredEvents, ...this.pendingEvents],
+          weapon: this.weapon.spec.id, aim: this.aiming,
+          fire: this.isFiring && this.weapon.spec.id !== 'knife',
         });
       }
     }

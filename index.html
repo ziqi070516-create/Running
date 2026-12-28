@@ -182,6 +182,8 @@
               <select id="setting-touch">
                 <option value="auto">自动检测</option><option value="on">始终显示</option><option value="off">始终隐藏</option>
               </select></label>
+            <label class="setting-row"><span>幽灵竞速（最佳成绩回放）</span>
+              <select id="setting-ghost"><option value="on">开</option><option value="off">关</option></select></label>
             <label class="setting-row"><span>音效</span>
               <select id="setting-sound"><option value="on">开</option><option value="off">关</option></select></label>
           </div>
@@ -190,6 +192,14 @@
             <div id="character-select">
               <button type="button" data-character="zaizai" class="character-btn active">🐱 崽崽</button>
               <button type="button" data-character="kiki" class="character-btn">🤍 kiki</button>
+            </div>
+            <div class="cosmetic-title">装扮（累计星星解锁 <span id="cosmetic-stars">⭐0</span>）</div>
+            <div id="cosmetic-select">
+              <button type="button" data-cosmetic="none" class="cosmetic-btn active">无装扮</button>
+              <button type="button" data-cosmetic="scarf" class="cosmetic-btn">🧣 橙色围巾</button>
+              <button type="button" data-cosmetic="goggles" class="cosmetic-btn">🥽 护目镜</button>
+              <button type="button" data-cosmetic="bow" class="cosmetic-btn">🎀 粉色蝴蝶结</button>
+              <button type="button" data-cosmetic="collar" class="cosmetic-btn">⭐ 星星项圈</button>
             </div>
             <div class="online-row">
               <input id="player-name" type="text" maxlength="8" placeholder="你的昵称" value="崽崽">
