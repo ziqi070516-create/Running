@@ -122,20 +122,20 @@ export class TargetManager {
     const mesh = new THREE.Mesh(
       new THREE.BoxGeometry(1.05, 1.05, 1.05),
       new THREE.MeshStandardMaterial({
-        // Magenta-red: reads clearly against orange lava, unlike pure red.
-        color: 0xe11d63, roughness: 0.35, metalness: 0.15,
-        emissive: 0x9d174d, emissiveIntensity: 0.75,
+        // B2 sheet: white body so the orange band + pink core carry the read.
+        color: 0xffffff, roughness: 0.35, metalness: 0.05,
+        emissive: 0xfff1e6, emissiveIntensity: 0.35,
       }));
     const band = new THREE.Mesh(
       new THREE.BoxGeometry(1.09, 0.26, 1.09),
       new THREE.MeshStandardMaterial({
-        color: 0xfef08a, emissive: 0xfacc15, emissiveIntensity: 0.55, roughness: 0.4,
+        color: 0xff6b2c, emissive: 0xff6b2c, emissiveIntensity: 0.4, roughness: 0.4,
       }));
     mesh.add(band);
     const core = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.3, 0),
       new THREE.MeshStandardMaterial({
-        color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.8, roughness: 0.3,
+        color: 0xff5c8a, emissive: 0xe11d48, emissiveIntensity: 0.45, roughness: 0.3,
       }));
     core.position.z = 0.62;
     core.name = 'weak-core';
@@ -143,9 +143,9 @@ export class TargetManager {
     // White outline + halo so targets pop at distance.
     const outline = new THREE.LineSegments(
       new THREE.EdgesGeometry(new THREE.BoxGeometry(1.12, 1.12, 1.12)),
-      new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9 }));
+      new THREE.LineBasicMaterial({ color: 0xff9e57, transparent: true, opacity: 0.95 }));
     mesh.add(outline);
-    const glow = makeGlowSprite(0xf43f5e, 1.9, 0.3);
+    const glow = makeGlowSprite(0xff8a5c, 1.9, 0.32);
     mesh.add(glow);
     mesh.position.set(x, y, z);
     mesh.castShadow = true;

@@ -101,7 +101,7 @@ export class Game {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.98;
+    this.renderer.toneMappingExposure = 1.02;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     this.scene = new THREE.Scene();
@@ -124,7 +124,7 @@ export class Game {
     this.renderPass = new RenderPass(this.scene, this.camera);
     this.composer.addPass(this.renderPass);
     this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(window.innerWidth / 2, window.innerHeight / 2), 0.55, 0.75, 0.82);
+      new THREE.Vector2(window.innerWidth / 2, window.innerHeight / 2), 0.34, 0.6, 0.85);
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
     this.targets = new TargetManager(this.scene);
@@ -220,7 +220,7 @@ export class Game {
     this.composer.setPixelRatio(ratio);
     this.composer.setSize(window.innerWidth, window.innerHeight);
     this.bloomPass.enabled = this.qualityTier !== 'low';
-    this.bloomPass.strength = this.qualityTier === 'high' ? 0.55 : 0.38;
+    this.bloomPass.strength = this.qualityTier === 'high' ? 0.34 : 0.24; // light scenes: gentle glow, no blowout
     this.renderer.shadowMap.enabled = this.qualityTier !== 'low';
     this.world.setShadowQuality(this.qualityTier === 'high' ? 2048 : 1024,
       this.qualityTier !== 'low');
@@ -286,6 +286,11 @@ export class Game {
   }
 
   private updateLevelButtons(): void {
+    const chip = document.getElementById('chapter-chip');
+    if (chip) {
+      const names = ['', '第 1 章 · 晨光城市', '第 2 章 · 蜜桃黄昏', '第 3 章 · 薄荷森林'];
+      chip.textContent = names[this.level <= 5 ? 1 : this.level <= 10 ? 2 : 3];
+    }
     document.querySelectorAll('.level-btn').forEach((btn) => {
       const el = btn as HTMLButtonElement;
       const level = Number(el.dataset.level) || 1;

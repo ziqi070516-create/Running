@@ -144,11 +144,11 @@ export class Weapon {
 
   private buildModel(id: string): THREE.Group {
     const g = new THREE.Group();
-    const bodyMat = new THREE.MeshStandardMaterial({ color: 0x3d4c63, roughness: 0.42, metalness: 0.6, emissive: 0x0b1220, emissiveIntensity: 0.6 });
-    const slideMat = new THREE.MeshStandardMaterial({ color: 0x5b6f8c, roughness: 0.32, metalness: 0.72 });
-    const darkMat = new THREE.MeshStandardMaterial({ color: 0x273449, roughness: 0.55, metalness: 0.55 });
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0xf4f6f9, roughness: 0.42, metalness: 0.25 });
+    const slideMat = new THREE.MeshStandardMaterial({ color: 0xd7dee8, roughness: 0.32, metalness: 0.45 });
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x9aa7ba, roughness: 0.55, metalness: 0.4 });
     const accent = new THREE.MeshBasicMaterial({
-      color: id === 'shotgun' ? 0xf97316 : id === 'sniper' ? 0xef4444 : 0x38bdf8,
+      color: id === 'sniper' ? 0xff5c8a : 0xff9e57,
     });
 
     if (id === 'knife') {
@@ -162,7 +162,7 @@ export class Weapon {
       tip.scale.x = 0.25;
       tip.position.set(0, 0.02, -0.46);
       const handle = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.045, 0.14),
-        new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.8 }));
+        new THREE.MeshStandardMaterial({ color: 0xff9e57, roughness: 0.8 }));
       handle.position.set(0, 0, 0);
       const guard = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.015, 0.02), slideMat);
       guard.position.set(0, 0.01, -0.08);
@@ -212,7 +212,7 @@ export class Weapon {
     }
     if (id === 'shotgun') {
       const pump = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, 0.16),
-        new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.8 }));
+        new THREE.MeshStandardMaterial({ color: 0xe8cf9f, roughness: 0.8 }));
       pump.position.set(0, -0.03, -0.3);
       g.add(pump);
     }

@@ -95,13 +95,55 @@ export class World {
   private readonly bridges: GateBridge[] = [];
   private time = 0;
 
+  /** Chapter of a level: 1-5 晨光城市, 6-10 蜜桃黄昏海岛, 11-15 薄荷森林工厂. */
+  public static chapterOf(level: number): number {
+    return level <= 5 ? 1 : level <= 10 ? 2 : 3;
+  }
+  private get chapter(): number { return World.chapterOf(this.level); }
+
+  /** Light chapter palette matching the frosted-glass + orange-pink UI. */
+  private palette() {
+    const palettes = [
+      null,
+      { // 1 晨光城市: light blue sky, cream platforms, orange-pink accent
+        zenith: 0x63b8f0, mid: 0xb8e4fc, horizon: 0xfff3df, fog: 0xd9f0fd, sun: 0xfff6d8,
+        sunPos: [-85, 95, -185], sunScale: 40,
+        platBase: '#ffffff', platSeam: '#ffd9c2', altBase: '#fffdf9', altSeam: '#ffd9c2',
+        edge: 0xff6b2c, edgeEmissive: 0xff6b2c, beam: 0xffb25e, beamEmissive: 0xff9e57,
+        under: 0xe0cfc2, silhouette: 0xa9cdea, silhouetteFar: 0xc4dff3, propDark: 0x87a8c8,
+        groundBase: '#eaf6fd', groundBlobs: ['#ffffff', '#ffe9d2', '#c4dff3', '#ffd9b8'],
+        groundEmissive: 0xbcdcf5, accent: 0xff6b2c, accent2: 0x2ec4b6,
+        hemiSky: 0xd6ecff, hemiGround: 0xffe2c4, particle: 0xffb37a,
+      },
+      { // 2 蜜桃黄昏海岛: pink-violet dusk, low sun, pure white platforms, orange trim (B2)
+        zenith: 0xbd97ec, mid: 0xffb0c4, horizon: 0xffe7c8, fog: 0xffd9e2, sun: 0xffd9a0,
+        sunPos: [0, 30, -210], sunScale: 74,
+        platBase: '#ffffff', platSeam: '#ffd9c2', altBase: '#fffdf9', altSeam: '#ffd9c2',
+        edge: 0xff6b2c, edgeEmissive: 0xff6b2c, beam: 0xffb25e, beamEmissive: 0xff9e57,
+        under: 0xe0cfc2, silhouette: 0xb79bdb, silhouetteFar: 0xd3bce8, propDark: 0xa58ac2,
+        groundBase: '#fff1f4', groundBlobs: ['#ffe3c2', '#ffffff', '#ffd9e2', '#ffc98a'],
+        groundEmissive: 0xf9c9d8, accent: 0xff6b2c, accent2: 0xff5c8a,
+        hemiSky: 0xf3dcff, hemiGround: 0xffd9b8, particle: 0xffc4a3,
+      },
+      { // 3 薄荷森林工厂: mint sky, white platforms, orange accent
+        zenith: 0x63d6b4, mid: 0xbdf0dc, horizon: 0xf4fff9, fog: 0xd2f7ea, sun: 0xfffbea,
+        sunPos: [85, 92, -185], sunScale: 40,
+        platBase: '#ffffff', platSeam: '#ffd9c2', altBase: '#fffdf9', altSeam: '#ffd9c2',
+        edge: 0xff6b2c, edgeEmissive: 0xff6b2c, beam: 0xffb25e, beamEmissive: 0xff9e57,
+        under: 0xe0cfc2, silhouette: 0x8fcdb4, silhouetteFar: 0xb5e3d0, propDark: 0x6fa58c,
+        groundBase: '#e4faf1', groundBlobs: ['#ffffff', '#fff3d6', '#b5e3d0', '#ffd9b8'],
+        groundEmissive: 0xa5dec0, accent: 0xff6b2c, accent2: 0x14b8a6,
+        hemiSky: 0xd9f7e8, hemiGround: 0xffe8c8, particle: 0xa8e6c8,
+      },
+    ];
+    return palettes[this.chapter]!;
+  }
+
   private readonly matPlatform = new THREE.MeshStandardMaterial({
-    color: 0xe2eaf6, roughness: 0.72, metalness: 0.22,
-    map: World.platformTexture('#42557a', '#38bdf8'),
+    color: 0xffffff, roughness: 0.72, metalness: 0.05,
   });
   private readonly matPlatformAlt = new THREE.MeshStandardMaterial({
-    color: 0xe8eef8, roughness: 0.66, metalness: 0.25,
-    map: World.platformTexture('#52688f', '#a78bfa'),
+    color: 0xffffff, roughness: 0.66, metalness: 0.05,
   });
 
   /** Procedural panel texture: brushed noise + glowing seam grid. */
@@ -113,17 +155,17 @@ export class World {
     ctx.fillRect(0, 0, 256, 256);
     for (let i = 0; i < 2600; i++) {
       const v = Math.random();
-      ctx.fillStyle = v > 0.5 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.09)';
+      ctx.fillStyle = v > 0.5 ? 'rgba(255,255,255,0.35)' : 'rgba(160,120,90,0.07)';
       ctx.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
     }
-    ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+    ctx.strokeStyle = 'rgba(120,90,70,0.4)';
     ctx.lineWidth = 3;
     ctx.strokeRect(4, 4, 248, 248);
     ctx.strokeStyle = seam;
-    ctx.globalAlpha = 0.5;
+    ctx.globalAlpha = 0.75;
     ctx.lineWidth = 2;
     ctx.strokeRect(14, 14, 228, 228);
-    ctx.globalAlpha = 0.28;
+    ctx.globalAlpha = 0.4;
     ctx.beginPath();
     ctx.moveTo(128, 14); ctx.lineTo(128, 242);
     ctx.moveTo(14, 128); ctx.lineTo(242, 128);
@@ -136,17 +178,31 @@ export class World {
     return tex;
   }
   private readonly matEdge = new THREE.MeshStandardMaterial({
-    color: 0x0ea5e9, roughness: 0.4, metalness: 0.3,
-    emissive: 0x0284c7, emissiveIntensity: 0.55,
+    color: 0xff7a2f, roughness: 0.4, metalness: 0.1,
+    emissive: 0xff6b2c, emissiveIntensity: 0.32,
   });
   private readonly matBeam = new THREE.MeshStandardMaterial({
-    color: 0x7c3aed, roughness: 0.6, metalness: 0.2,
-    emissive: 0x4c1d95, emissiveIntensity: 0.35,
+    color: 0xffb37a, roughness: 0.6, metalness: 0.05,
+    emissive: 0xff8a3d, emissiveIntensity: 0.28,
   });
+
+  /** Recolor shared platform/edge/beam materials for this level's chapter. */
+  private applyChapterPalette(): void {
+    const pal = this.palette();
+    this.matPlatform.map = World.platformTexture(pal.platBase, pal.platSeam);
+    this.matPlatformAlt.map = World.platformTexture(pal.altBase, pal.altSeam);
+    this.matPlatform.needsUpdate = true;
+    this.matPlatformAlt.needsUpdate = true;
+    this.matEdge.color.set(pal.edge);
+    this.matEdge.emissive.set(pal.edgeEmissive);
+    this.matBeam.color.set(pal.beam);
+    this.matBeam.emissive.set(pal.beamEmissive);
+  }
 
   constructor(scene: THREE.Scene, level = 1) {
     this.scene = scene;
     this.level = level;
+    this.applyChapterPalette();
     this.setupEnvironment();
     this.setupLighting();
     this.buildLava();
@@ -194,25 +250,26 @@ export class World {
     });
   }
 
-  /** Per-level sky palette: [zenith, horizon, fog]. */
+  /** Chapter sky palette with a slight per-level theme tint: [zenith, horizon, fog]. */
   private skyPalette(): [number, number, number] {
-    const palettes: Record<number, [number, number, number]> = {
-      1: [0x0a1128, 0x4a2c20, 0x1a1220], 2: [0x160b2e, 0x581c87, 0x1e1033],
-      3: [0x04202b, 0x155e75, 0x082f3a], 4: [0x1c0a14, 0x9f1239, 0x2a0f1c],
-      5: [0x1c0d08, 0x5c2e1a, 0x28150c], 6: [0x04141f, 0x0e7490, 0x0a2531],
-      7: [0x12042b, 0x6d28d9, 0x1d0b3d], 8: [0x1a0505, 0x991b1b, 0x2b0d0d],
-      9: [0x0a1a2e, 0x7dd3fc, 0x16324a], 10: [0x1f1503, 0xb45309, 0x2e1f08],
-      11: [0x052e16, 0x15803d, 0x0b3d20], 12: [0x2e1065, 0x7c3aed, 0x3b1a75],
-      13: [0x062626, 0x7e2a4a, 0x102e2c], 14: [0x2a1408, 0x7c3a14, 0x361c0a],
-      15: [0x111827, 0x334155, 0x1f2937],
+    const pal = this.palette();
+    const tints: Record<number, number> = {
+      1: 0xffb37a, 2: 0xa78bfa, 3: 0x67e8f9, 4: 0xfda4af, 5: 0xfbbf24,
+      6: 0x7dd3fc, 7: 0xc4b5fd, 8: 0xfca5a5, 9: 0xbae6fd, 10: 0xfcd34d,
+      11: 0x86efac, 12: 0xc4b5fd, 13: 0xf9a8d4, 14: 0xfdba74, 15: 0xfde68a,
     };
-    return palettes[this.level] ?? palettes[1];
+    const tint = new THREE.Color(tints[this.level] ?? 0xffffff);
+    const zenith = new THREE.Color(pal.zenith).lerp(tint, 0.1);
+    const horizon = new THREE.Color(pal.horizon).lerp(tint, 0.22);
+    const fog = new THREE.Color(pal.fog).lerp(tint, 0.1);
+    return [zenith.getHex(), horizon.getHex(), fog.getHex()];
   }
 
   private setupEnvironment(): void {
     const [zenith, horizon, fog] = this.skyPalette();
+    const mid = new THREE.Color(this.palette().mid).lerp(new THREE.Color(horizon), 0.25);
     this.scene.background = new THREE.Color(zenith);
-    this.scene.fog = new THREE.Fog(fog, 42, 165);
+    this.scene.fog = new THREE.Fog(fog, 66, 205);
     // Gradient sky dome (shader, follows nothing — big enough for the course).
     const dome = new THREE.Mesh(
       new THREE.SphereGeometry(240, 24, 16),
@@ -220,55 +277,64 @@ export class World {
         side: THREE.BackSide, depthWrite: false, fog: false,
         uniforms: {
           top: { value: new THREE.Color(zenith) },
-          horizon: { value: new THREE.Color(horizon).lerp(new THREE.Color(0xffffff), 0.04) },
+          mid: { value: mid },
+          horizon: { value: new THREE.Color(horizon) },
           bottom: { value: new THREE.Color(fog) },
         },
         vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-        fragmentShader: `varying vec3 vP; uniform vec3 top; uniform vec3 horizon; uniform vec3 bottom;
+        fragmentShader: `varying vec3 vP; uniform vec3 top; uniform vec3 mid; uniform vec3 horizon; uniform vec3 bottom;
           void main(){ float h = normalize(vP).y;
-            vec3 c = h > 0.0 ? mix(horizon, top, pow(h, 0.42)) : mix(horizon, bottom, pow(-h, 0.6));
+            vec3 c = h > 0.28 ? mix(mid, top, pow((h - 0.28) / 0.72, 0.6))
+              : h > 0.0 ? mix(horizon, mid, pow(h / 0.28, 0.7))
+              : mix(horizon, bottom, pow(-h, 0.6));
             gl_FragColor = vec4(c, 1.0); }`,
       }));
     dome.position.set(0, 0, -60);
     this.scene.add(dome);
   }
 
-  /** Stars, distant silhouettes and floating islets — no empty sky. */
+  /** Soft clouds, chapter sun, distant silhouettes and floating islets. */
   private buildSkyDressing(): void {
-    const [, horizon] = this.skyPalette();
-    // Stars
-    const starCount = 700;
-    const positions = new Float32Array(starCount * 3);
-    for (let i = 0; i < starCount; i++) {
-      const theta = Math.random() * Math.PI * 2;
-      const phi = Math.acos(Math.random() * 0.95); // upper hemisphere bias
-      const r = 225;
-      positions[i * 3] = Math.sin(phi) * Math.cos(theta) * r;
-      positions[i * 3 + 1] = Math.cos(phi) * r * 0.75 + 6;
-      positions[i * 3 + 2] = -60 + Math.sin(phi) * Math.sin(theta) * r;
+    const pal = this.palette();
+    // Puffy flat-white clouds drifting beside the course.
+    const cloudMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff, transparent: true, opacity: 0.88, fog: false, depthWrite: false,
+    });
+    for (let i = 0; i < 18; i++) {
+      const cloud = new THREE.Group();
+      const puffs = 3 + Math.floor(Math.random() * 3);
+      for (let j = 0; j < puffs; j++) {
+        const puff = new THREE.Mesh(new THREE.SphereGeometry(2.6 + Math.random() * 2.6, 14, 10), cloudMat);
+        puff.position.set(j * 3.1 - puffs * 1.5, Math.random() * 1.1, (Math.random() - 0.5) * 2.4);
+        puff.scale.y = 0.52;
+        cloud.add(puff);
+      }
+      const side = i % 2 === 0 ? -1 : 1;
+      cloud.position.set(
+        side * (34 + Math.random() * 55),
+        24 + Math.random() * 30,
+        30 - i * 13 - Math.random() * 10);
+      cloud.name = 'cloud';
+      cloud.userData.baseX = cloud.position.x;
+      cloud.userData.phase = Math.random() * Math.PI * 2;
+      this.scene.add(cloud);
     }
-    const starGeo = new THREE.BufferGeometry();
-    starGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({
-      color: 0xe0f2fe, size: 2.2, sizeAttenuation: false, map: getGlowTexture(),
-      transparent: true, opacity: 0.8, fog: false, depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    }));
-    this.scene.add(stars);
-    // Moon / planet glow
-    const moon = makeGlowSprite(0xbae6fd, 34, 0.42);
-    moon.position.set(-95, 78, -190);
-    (moon.material as THREE.SpriteMaterial).fog = false;
-    this.scene.add(moon);
-    const moonCore = new THREE.Mesh(
-      new THREE.CircleGeometry(6, 32),
-      new THREE.MeshBasicMaterial({ color: 0xdbeafe, fog: false, transparent: true, opacity: 0.92 }));
-    moonCore.position.copy(moon.position);
-    this.scene.add(moonCore);
-    // Distant mountain / spire silhouettes ringing the course.
+    // Chapter sun: warm glow + soft disc (low and big at peach dusk).
+    const sun = makeGlowSprite(pal.sun, pal.sunScale, 0.55);
+    sun.position.set(pal.sunPos[0], pal.sunPos[1], pal.sunPos[2]);
+    (sun.material as THREE.SpriteMaterial).fog = false;
+    this.scene.add(sun);
+    const sunCore = new THREE.Mesh(
+      new THREE.CircleGeometry(this.chapter === 2 ? 11 : 6.5, 36),
+      new THREE.MeshBasicMaterial({ color: 0xfff6e0, fog: false, transparent: true, opacity: 0.95 }));
+    sunCore.position.copy(sun.position);
+    this.scene.add(sunCore);
+    // Distant mountain silhouettes ringing the course, tinted per chapter.
     const silMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(horizon).lerp(new THREE.Color(0x334155), 0.55),
-      roughness: 1, flatShading: true,
+      color: pal.silhouette, roughness: 1, flatShading: true,
+    });
+    const silFarMat = new THREE.MeshStandardMaterial({
+      color: pal.silhouetteFar, roughness: 1, flatShading: true,
     });
     for (let i = 0; i < 26; i++) {
       const angle = (i / 26) * Math.PI * 2 + Math.random() * 0.15;
@@ -279,19 +345,19 @@ export class World {
       // Never block the course sight-line (the -z corridor).
       if (Math.abs(sx) < 58 && sz < 30) continue;
       const spire = new THREE.Mesh(
-        new THREE.ConeGeometry(12 + Math.random() * 15, h, 5), silMat);
+        new THREE.ConeGeometry(12 + Math.random() * 15, h, 5), dist > 148 ? silFarMat : silMat);
       spire.position.set(sx, h / 2 - 9, sz);
       spire.rotation.y = Math.random() * Math.PI;
       this.scene.add(spire);
     }
-    // Far floating islets with neon rims.
+    // Far floating islets with orange rims.
     for (let i = 0; i < 14; i++) {
       const side = i % 2 === 0 ? -1 : 1;
       const x = side * (26 + Math.random() * 34);
       const y = 4 + Math.random() * 22;
       const z = 24 - i * 13 - Math.random() * 8;
       const w = 4 + Math.random() * 6;
-      const isle = new THREE.Mesh(new THREE.BoxGeometry(w, 0.8, w), silMat);
+      const isle = new THREE.Mesh(new THREE.BoxGeometry(w, 0.8, w), this.matPlatform);
       isle.position.set(x, y, z);
       const rim = new THREE.Mesh(new THREE.BoxGeometry(w + 0.1, 0.12, w + 0.1), this.matEdge);
       rim.position.y = 0.36;
@@ -320,20 +386,20 @@ export class World {
     this.ambientBase = positions.slice();
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    const color = this.level === 9 ? 0xe0f2fe : this.level === 13 ? 0xf9a8d4 : 0xffb066;
+    const color = this.level === 13 ? 0xf9a8d4 : this.palette().particle;
     this.ambientParticles = new THREE.Points(geo, new THREE.PointsMaterial({
-      color, size: 0.32, map: getGlowTexture(), transparent: true, opacity: 0.65,
-      blending: THREE.AdditiveBlending, depthWrite: false,
+      color, size: 0.32, map: getGlowTexture(), transparent: true, opacity: 0.55,
+      depthWrite: false,
     }));
     this.scene.add(this.ambientParticles);
   }
 
   private setupLighting(): void {
-    this.scene.add(new THREE.AmbientLight(0xffffff, 0.52));
-    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x7c2d12, 0.9);
+    this.scene.add(new THREE.AmbientLight(0xffffff, 0.72));
+    const hemi = new THREE.HemisphereLight(this.palette().hemiSky, this.palette().hemiGround, 0.95);
     hemi.position.set(0, 30, -30);
     this.scene.add(hemi);
-    const dir = new THREE.DirectionalLight(0xfff7ed, 1.4);
+    const dir = new THREE.DirectionalLight(0xfff4e0, 1.35);
     dir.position.set(25, 40, 5);
     dir.target.position.set(0, 0, -35);
     dir.castShadow = true;
@@ -347,28 +413,35 @@ export class World {
     dir.shadow.bias = -0.0005;
     this.dirLight = dir;
     this.scene.add(dir, dir.target);
-    // Neon accent point lights give platforms depth at night.
-    const [, horizon] = this.skyPalette();
+    // Soft chapter accent point lights warm the white platforms.
+    const pal = this.palette();
     for (let i = 0; i < 3; i++) {
-      const pt = new THREE.PointLight(i % 2 ? 0x38bdf8 : horizon, 55, 46, 1.8);
+      const pt = new THREE.PointLight(i % 2 ? pal.accent2 : pal.accent, 26, 46, 1.8);
       pt.position.set(i % 2 ? 9 : -9, 9 + i * 2, 4 - i * 52);
       this.scene.add(pt);
     }
   }
 
-  /** Themed ground far below: lava / ice sheet / factory floor / market street. */
+  /** Chapter ground far below: a soft cloud sea tinted per chapter, theme blobs per level. */
   private buildLava(): void {
-    const themes: Record<number, { base: string; blobs: string[]; emissive: number; glow: number; grid?: string }> = {
-      9: { base: '#0c2a44', blobs: ['#7dd3fc', '#e0f2fe', '#38bdf8', '#155e75'], emissive: 0x0ea5e9, glow: 0.3 },
-      10: { base: '#1c1408', blobs: ['#92400e', '#f59e0b', '#57534e', '#78350f'], emissive: 0xb45309, glow: 0.3, grid: '#f59e0b' },
-      11: { base: '#06281a', blobs: ['#16a34a', '#4ade80', '#14532d', '#22c55e'], emissive: 0x15803d, glow: 0.32 },
-      12: { base: '#1e1040', blobs: ['#7c3aed', '#a78bfa', '#4c1d95', '#8b5cf6'], emissive: 0x7c3aed, glow: 0.4 },
-      13: { base: '#101820', blobs: ['#134e4a', '#be185d', '#0f766e', '#9d174d'], emissive: 0x0d9488, glow: 0.3, grid: '#f472b6' },
-      3: { base: '#06222e', blobs: ['#0e7490', '#22d3ee', '#164e63', '#0891b2'], emissive: 0x0891b2, glow: 0.4 },
-      7: { base: '#160a33', blobs: ['#6d28d9', '#a78bfa', '#4c1d95', '#7c3aed'], emissive: 0x7c3aed, glow: 0.42 },
+    const pal = this.palette();
+    const themeBlobs: Record<number, string[]> = {
+      9: ['#bae6fd', '#ffffff', '#7dd3fc', '#e0f2fe'],
+      10: ['#fcd34d', '#ffffff', '#f59e0b', '#fde68a'],
+      11: ['#86efac', '#ffffff', '#4ade80', '#bbf7d0'],
+      12: ['#c4b5fd', '#ffffff', '#a78bfa', '#ddd6fe'],
+      13: ['#f9a8d4', '#fde68a', '#f472b6', '#fff7ed'],
+      3: ['#a5f3fc', '#ffffff', '#67e8f9', '#cffafe'],
+      7: ['#c4b5fd', '#ffffff', '#a78bfa', '#ede9fe'],
+      14: ['#fdba74', '#ffffff', '#fb923c', '#ffedd5'],
     };
-    const theme = themes[this.level] ??
-      { base: '#38120a', blobs: ['#c2410c', '#ea580c', '#f59e0b', '#7c2d12'], emissive: 0xc2410c, glow: 0.34 };
+    const theme = {
+      base: pal.groundBase,
+      blobs: themeBlobs[this.level] ?? pal.groundBlobs,
+      emissive: pal.groundEmissive,
+      glow: 0.16,
+      grid: this.level === 10 ? '#f59e0b' : this.level === 13 ? '#f472b6' : undefined,
+    };
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 512;
     const ctx = canvas.getContext('2d')!;
@@ -377,13 +450,13 @@ export class World {
     // Flowing blobs + bright cracks.
     for (let i = 0; i < 210; i++) {
       ctx.fillStyle = theme.blobs[i % theme.blobs.length];
-      ctx.globalAlpha = 0.12 + Math.random() * 0.36;
+      ctx.globalAlpha = 0.16 + Math.random() * 0.34;
       ctx.beginPath();
       ctx.ellipse(Math.random() * 512, Math.random() * 512,
         16 + Math.random() * 74, 7 + Math.random() * 26, Math.random() * 3, 0, Math.PI * 2);
       ctx.fill();
     }
-    ctx.globalAlpha = 0.8;
+    ctx.globalAlpha = 0.45;
     ctx.strokeStyle = theme.blobs[2];
     for (let i = 0; i < 26; i++) {
       ctx.lineWidth = 1 + Math.random() * 2.4;
@@ -394,7 +467,7 @@ export class World {
       ctx.stroke();
     }
     if (theme.grid) {
-      ctx.globalAlpha = 0.4;
+      ctx.globalAlpha = 0.35;
       ctx.strokeStyle = theme.grid;
       ctx.lineWidth = 3;
       for (let i = 0; i <= 4; i++) {
@@ -441,7 +514,7 @@ export class World {
     }
     const under = new THREE.Mesh(
       new THREE.ConeGeometry(Math.min(w, d) * 0.42, 2.4, 4),
-      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.95 }));
+      new THREE.MeshStandardMaterial({ color: this.palette().under, roughness: 0.95, flatShading: true }));
     under.rotation.x = Math.PI;
     under.rotation.y = Math.PI / 4;
     under.position.set(x, topY - thickness - 1.2, z);
@@ -456,8 +529,8 @@ export class World {
     const mesh = new THREE.Mesh(
       new THREE.BoxGeometry(3.4, 0.7, 3.4),
       new THREE.MeshStandardMaterial({
-        color: 0x0f766e, roughness: 0.55, metalness: 0.25,
-        emissive: 0x134e4a, emissiveIntensity: 0.5,
+        color: 0xffffff, roughness: 0.55, metalness: 0.05,
+        emissive: this.palette().accent2, emissiveIntensity: 0.32,
       }));
     mesh.position.set(x, topY - 0.35, z);
     mesh.castShadow = true;
@@ -479,8 +552,8 @@ export class World {
     const mesh = new THREE.Mesh(
       new THREE.BoxGeometry(w, 0.6, d),
       new THREE.MeshStandardMaterial({
-        color: 0x164e63, roughness: 0.4, metalness: 0.3,
-        emissive: 0x0891b2, emissiveIntensity: 0.7, transparent: true, opacity: 0.92,
+        color: 0xffe3c2, roughness: 0.4, metalness: 0.05,
+        emissive: 0xff8a3d, emissiveIntensity: 0.5, transparent: true, opacity: 0.94,
       }));
     mesh.position.set(x, topY - 0.3, z);
     mesh.castShadow = true;
@@ -503,18 +576,18 @@ export class World {
     const ring = new THREE.Mesh(
       new THREE.TorusGeometry(1.5, 0.09, 10, 36),
       new THREE.MeshStandardMaterial({
-        color: 0x64748b, emissive: 0x334155, emissiveIntensity: 0.4, roughness: 0.4,
+        color: 0xffffff, emissive: 0xffd9c2, emissiveIntensity: 0.45, roughness: 0.4,
       }));
     ring.position.set(x, topY + 1.6, z);
     this.scene.add(ring);
     const padMesh = new THREE.Mesh(
       new THREE.CylinderGeometry(1.3, 1.3, 0.08, 28),
       new THREE.MeshStandardMaterial({
-        color: 0x1e3a5f, emissive: 0x2563eb, emissiveIntensity: 0.35, roughness: 0.5,
+        color: 0xdbeafe, emissive: 0x93c5fd, emissiveIntensity: 0.4, roughness: 0.5,
       }));
     padMesh.position.set(x, topY + 0.04, z);
     this.scene.add(padMesh);
-    const glow = makeGlowSprite(0x38bdf8, 3.0, 0.26);
+    const glow = makeGlowSprite(this.palette().accent2, 3.0, 0.3);
     glow.position.copy(ring.position);
     this.scene.add(glow);
     this.pulsingGlows.push({ sprite: glow, base: 3.0, phase: x + z });
@@ -528,33 +601,42 @@ export class World {
     if (!cp) return;
     cp.activated = true;
     const mat = cp.ring.material as THREE.MeshStandardMaterial;
-    mat.color.set(0x22c55e);
-    mat.emissive.set(0x16a34a);
-    mat.emissiveIntensity = 0.9;
+    mat.color.set(0xff6b2c);
+    mat.emissive.set(0xff6b2c);
+    mat.emissiveIntensity = 0.35;
   }
 
   private addStar(x: number, y: number, z: number): void {
     const mesh = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.42, 0),
       new THREE.MeshStandardMaterial({
-        color: 0xfacc15, emissive: 0xeab308, emissiveIntensity: 0.85,
+        color: 0xffc93c, emissive: 0xffc93c, emissiveIntensity: 0.38,
         roughness: 0.25, metalness: 0.5,
       }));
     mesh.position.set(x, y, z);
     mesh.scale.y = 1.5;
-    const glow = makeGlowSprite(0xfacc15, 1.6, 0.42);
+    const outline = new THREE.LineSegments(
+      new THREE.EdgesGeometry(mesh.geometry),
+      new THREE.LineBasicMaterial({ color: 0xe8890c }));
+    mesh.add(outline);
+    const glow = makeGlowSprite(0xffd166, 1.45, 0.35);
     mesh.add(glow);
     this.scene.add(mesh);
     this.stars.push({ mesh, taken: false });
   }
 
   private addPad(x: number, topY: number, z: number, kind: 'bounce' | 'speed'): void {
-    const color = kind === 'bounce' ? 0xec4899 : 0xf97316;
+    const color = kind === 'bounce' ? 0xff5c8a : 0xff6b2c;
     const mesh = new THREE.Mesh(
       new THREE.CylinderGeometry(1.05, 1.15, 0.16, 24),
+      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.45 }));
+    const core = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.62, 0.62, 0.2, 24),
       new THREE.MeshStandardMaterial({
-        color, emissive: color, emissiveIntensity: 0.65, roughness: 0.4,
+        color, emissive: color, emissiveIntensity: 0.4, roughness: 0.4,
       }));
+    core.position.y = 0.03;
+    mesh.add(core);
     mesh.position.set(x, topY + 0.08, z);
     this.scene.add(mesh);
     const pad = { x, z, topY, radius: 1.15 };
@@ -565,8 +647,8 @@ export class World {
     const mesh = new THREE.Mesh(
       new THREE.BoxGeometry(size, 0.6, size),
       new THREE.MeshStandardMaterial({
-        color: 0xa855f7, roughness: 0.4, metalness: 0.2,
-        emissive: 0x7e22ce, emissiveIntensity: 0.7, transparent: true, opacity: 1,
+        color: 0xf3e8ff, roughness: 0.4, metalness: 0.05,
+        emissive: 0xc084fc, emissiveIntensity: 0.55, transparent: true, opacity: 1,
       }));
     mesh.position.set(x, topY - 0.3, z);
     mesh.castShadow = true;
@@ -583,13 +665,13 @@ export class World {
     const ring = new THREE.Mesh(
       new THREE.TorusGeometry(1.4, 0.11, 12, 40),
       new THREE.MeshStandardMaterial({
-        color: 0x22d3ee, emissive: 0x06b6d4, emissiveIntensity: 1.1, roughness: 0.3,
+        color: 0xff5c8a, emissive: 0xff5c8a, emissiveIntensity: 0.4, roughness: 0.3,
       }));
     ring.position.set(x, topY + 1.6, z);
     this.scene.add(ring);
     const disc = new THREE.Mesh(
       new THREE.CircleGeometry(1.3, 32),
-      new THREE.MeshBasicMaterial({ color: 0x164e63, transparent: true, opacity: 0.55, side: THREE.DoubleSide }));
+      new THREE.MeshBasicMaterial({ color: 0xffd9c2, transparent: true, opacity: 0.6, side: THREE.DoubleSide }));
     disc.position.copy(ring.position);
     this.scene.add(disc);
     this.portals.push({ position: new THREE.Vector3(x, topY, z), exit, exitYaw, ring });
@@ -604,7 +686,7 @@ export class World {
       force,
     });
     // Visible gust streaks.
-    const mat = new THREE.MeshBasicMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.35 });
+    const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55 });
     for (let i = 0; i < 14; i++) {
       const streak = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.04, 0.04), mat);
       streak.position.set(
@@ -625,7 +707,7 @@ export class World {
     const bubble = new THREE.Mesh(
       new THREE.SphereGeometry(Math.max(sx, sz) * 0.42, 24, 16),
       new THREE.MeshBasicMaterial({
-        color: 0x67e8f9, transparent: true, opacity: 0.07, side: THREE.DoubleSide,
+        color: 0xf9a8d4, transparent: true, opacity: 0.1, side: THREE.DoubleSide,
         depthWrite: false,
       }));
     bubble.position.set(cx, cy, cz);
@@ -636,11 +718,17 @@ export class World {
     const finishRing = new THREE.Mesh(
       new THREE.TorusGeometry(2.0, 0.13, 12, 44),
       new THREE.MeshStandardMaterial({
-        color: 0xfacc15, emissive: 0xeab308, emissiveIntensity: 1.0, roughness: 0.3,
+        color: 0xff6b2c, emissive: 0xff6b2c, emissiveIntensity: 0.38, roughness: 0.3,
       }));
+    const innerRing = new THREE.Mesh(
+      new THREE.TorusGeometry(1.72, 0.07, 10, 40),
+      new THREE.MeshStandardMaterial({
+        color: 0xff5c8a, emissive: 0xff5c8a, emissiveIntensity: 0.38, roughness: 0.3,
+      }));
+    finishRing.add(innerRing);
     finishRing.position.set(this.finishPos.x, this.finishPos.y + 2.0, this.finishPos.z);
     finishRing.name = 'finish-ring';
-    const glow = makeGlowSprite(0xfacc15, 5.4, 0.42);
+    const glow = makeGlowSprite(0xffa25e, 5.4, 0.45);
     glow.position.copy(finishRing.position);
     this.scene.add(glow);
     this.pulsingGlows.push({ sprite: glow, base: 5.4, phase: 0 });
@@ -655,8 +743,8 @@ export class World {
       0x38bdf8, 0xa78bfa, 0xef4444, 0x7dd3fc, 0xf59e0b, 0x4ade80, 0xa78bfa,
       0xf472b6, 0xfb923c, 0xfacc15];
     const accent = accentColors[lvl] ?? 0x38bdf8;
-    const dark = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85, flatShading: true });
-    const glowMat = (c: number, i = 1.1) => new THREE.MeshStandardMaterial({
+    const dark = new THREE.MeshStandardMaterial({ color: this.palette().propDark, roughness: 0.85, flatShading: true });
+    const glowMat = (c: number, i = 0.65) => new THREE.MeshStandardMaterial({
       color: c, emissive: c, emissiveIntensity: i, roughness: 0.4 });
     const add = (mesh: THREE.Mesh, x: number, y: number, z: number) => {
       mesh.position.set(x, y, z); this.scene.add(mesh); return mesh;
@@ -671,10 +759,11 @@ export class World {
         for (const side of [-1, 1]) {
           const x = side * (10.5 + (i % 2) * 2);
           const stall = new THREE.Group();
-          const counter = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.5, 2), dark);
+          const counter = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.5, 2),
+            new THREE.MeshStandardMaterial({ color: 0xf7e8d4, roughness: 0.85 }));
           counter.position.y = 0.75; stall.add(counter);
           const roof = new THREE.Mesh(new THREE.BoxGeometry(4.1, 0.18, 3.1),
-            glowMat(signColors[(i + (side > 0 ? 3 : 0)) % signColors.length], 0.34));
+            glowMat(signColors[(i + (side > 0 ? 3 : 0)) % signColors.length], 0.3));
           roof.rotation.z = side * 0.14; roof.position.y = 3.05; stall.add(roof);
           const awning = new THREE.Mesh(new THREE.BoxGeometry(3.7, 0.1, 1.1),
             glowMat(signColors[(i + 2) % signColors.length], 0.5));
@@ -685,10 +774,10 @@ export class World {
             post.position.set(px, 1.3, 0.8); stall.add(post);
           }
           const sign = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.7, 0.12),
-            glowMat(signColors[(i * 2 + (side > 0 ? 1 : 0)) % signColors.length], 1.5));
+            glowMat(signColors[(i * 2 + (side > 0 ? 1 : 0)) % signColors.length], 0.95));
           sign.position.set(0, 2.35, side > 0 ? -1.05 : 1.05);
           stall.add(sign);
-          const lantern = makeGlowSprite(0xffb066, 1.9, 0.32);
+          const lantern = makeGlowSprite(0xffb066, 2.2, 0.5);
           lantern.position.y = 2.2; stall.add(lantern);
           stall.position.set(x, y, z);
           stall.rotation.y = side > 0 ? -0.35 : 0.35;
@@ -700,7 +789,7 @@ export class World {
           const lx = -10 + t * 20;
           const ly = y + 8.5 - Math.sin(t * Math.PI) * 1.6;
           const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.17, 10, 8),
-            glowMat(signColors[j % signColors.length], 1.0));
+            glowMat(signColors[j % signColors.length], 0.85));
           bulb.scale.y = 1.25;
           add(bulb, lx, ly, z - 6);
           if (j % 2 === 0) {
@@ -731,19 +820,19 @@ export class World {
         } else if (lvl === 10) {
           // Factory: crates + pipe + warning light
           add(new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.4, 2.4),
-            new THREE.MeshStandardMaterial({ color: 0x8a6a42, roughness: 0.85 })), x, y + 1.2, z);
+            new THREE.MeshStandardMaterial({ color: 0xe8cf9f, roughness: 0.85 })), x, y + 1.2, z);
           const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 5.5, 10),
-            new THREE.MeshStandardMaterial({ color: 0x78716c, roughness: 0.45, metalness: 0.8 }));
+            new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.45, metalness: 0.6 }));
           pipe.rotation.z = Math.PI / 2;
           add(pipe, x, y + 3.1, z);
-          add(new THREE.Mesh(new THREE.SphereGeometry(0.3, 10, 8), glowMat(0xf59e0b, 1.7)), x, y + 2.75, z);
+          add(new THREE.Mesh(new THREE.SphereGeometry(0.3, 10, 8), glowMat(0xf59e0b, 1.1)), x, y + 2.75, z);
         } else if (lvl === 14 || lvl === 5 || lvl === 1 || lvl === 8) {
           // Volcanic rock spires with lava cracks (glow core)
           const rock = new THREE.Mesh(new THREE.ConeGeometry(1.7, 5.6, 6),
-            new THREE.MeshStandardMaterial({ color: 0x4a4038, roughness: 1, flatShading: true }));
+            new THREE.MeshStandardMaterial({ color: 0xe6cdb0, roughness: 1, flatShading: true }));
           rock.rotation.z = side * 0.12;
           add(rock, x, y + 2.2, z);
-          add(new THREE.Mesh(new THREE.OctahedronGeometry(0.5, 0), glowMat(0xf97316, 1.6)), x, y + 4.6, z);
+          add(new THREE.Mesh(new THREE.OctahedronGeometry(0.5, 0), glowMat(0xf97316, 1.0)), x, y + 4.6, z);
           const g = makeGlowSprite(0xf97316, 3, 0.4);
           g.position.set(x, y + 4.6, z); this.scene.add(g);
         } else if (lvl === 11) {
@@ -752,17 +841,17 @@ export class World {
           add(frame, x, y + 4.5, z);
           add(new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.35, 0.35), glowMat(accent, 0.9)), x, y + 8.6, z);
           add(new THREE.Mesh(new THREE.BoxGeometry(1.7, 2.1, 1.7),
-            new THREE.MeshStandardMaterial({ color: 0x14532d, emissive: 0x16a34a, emissiveIntensity: 0.35, roughness: 0.5 })), x, y + 3 + (i % 4), z);
+            new THREE.MeshStandardMaterial({ color: 0xd9f2e2, emissive: 0x4ade80, emissiveIntensity: 0.3, roughness: 0.5 })), x, y + 3 + (i % 4), z);
         } else {
-          // Neon obelisks / pillars for the remaining themes.
-          const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.9, 7.5, 0.9), dark);
+          // White pillars with an accent strip for the remaining themes.
+          const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.9, 7.5, 0.9), this.matPlatform);
           add(pillar, x, y + 3.2, z);
-          const strip = new THREE.Mesh(new THREE.BoxGeometry(0.16, 6.8, 0.16), glowMat(accent, 1.5));
+          const strip = new THREE.Mesh(new THREE.BoxGeometry(0.16, 6.8, 0.16), glowMat(accent, 0.9));
           add(strip, x - side * 0.55, y + 3.2, z);
-          const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.55, 0), glowMat(accent, 1.4));
+          const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.55, 0), glowMat(accent, 0.9));
           orb.name = 'theme-orb';
           add(orb, x, y + 7.6, z);
-          const g = makeGlowSprite(accent, 3.2, 0.42);
+          const g = makeGlowSprite(accent, 3.2, 0.35);
           g.position.set(x, y + 7.6, z); this.scene.add(g);
           this.pulsingGlows.push({ sprite: g, base: 3.2, phase: i * 1.3 + (side > 0 ? 2 : 0) });
         }
@@ -844,8 +933,8 @@ export class World {
     const wall = new THREE.Mesh(
       new THREE.BoxGeometry(0.6, 7.5, length),
       new THREE.MeshStandardMaterial({
-        color: 0xf43f5e, roughness: 0.45, metalness: 0.25,
-        emissive: 0x9f1239, emissiveIntensity: 0.55,
+        color: 0xffc2d1, roughness: 0.45, metalness: 0.05,
+        emissive: 0xf43f7f, emissiveIntensity: 0.4,
       }));
     wall.position.set(x, baseY + 3.75, z);
     wall.castShadow = true;
@@ -855,7 +944,7 @@ export class World {
     this.colliders.push(collider);
     this.wallRunWalls.push(collider);
     // Chevron stripes so the runnable surface reads clearly.
-    const stripeMat = new THREE.MeshBasicMaterial({ color: 0xfda4af });
+    const stripeMat = new THREE.MeshBasicMaterial({ color: 0xf43f7f });
     for (let i = 0; i < Math.floor(length / 2); i++) {
       const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.28, 1.1), stripeMat);
       stripe.position.set(x + (x < 0 ? 0.34 : -0.34), baseY + 2.2, z - length / 2 + 1 + i * 2);
@@ -868,13 +957,13 @@ export class World {
     const orb = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.55, 0),
       new THREE.MeshStandardMaterial({
-        color: 0xfacc15, emissive: 0xeab308, emissiveIntensity: 1.3, roughness: 0.25,
+        color: 0xff6b2c, emissive: 0xff6b2c, emissiveIntensity: 0.4, roughness: 0.25,
       }));
     orb.position.set(x, y, z);
     orb.name = 'grapple-anchor';
     orb.scale.setScalar(1.35);
     orb.userData.baseScale = 1.35;
-    const glow = makeGlowSprite(0xfacc15, 3.4, 0.55);
+    const glow = makeGlowSprite(0xf59e0b, 3.4, 0.5);
     orb.add(glow);
     this.scene.add(orb);
     this.anchorMeshes.push(orb);
@@ -1122,14 +1211,14 @@ export class World {
                       force: THREE.Vector3): void {
     const mesh = new THREE.Mesh(
       new THREE.BoxGeometry(w, 0.6, d),
-      new THREE.MeshStandardMaterial({ color: 0x374151, roughness: 0.7, metalness: 0.4 }));
+      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.7, metalness: 0.2 }));
     mesh.position.set(x, topY - 0.3, z);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     this.scene.add(mesh);
     this.obstacles.push(mesh);
     this.colliders.push(new THREE.Box3().setFromObject(mesh));
-    const arrowMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+    const arrowMat = new THREE.MeshBasicMaterial({ color: 0xf26d1d });
     const alongZ = Math.abs(force.z) >= Math.abs(force.x);
     const count = Math.floor((alongZ ? d : w) / 1.6);
     for (let i = 0; i < count; i++) {
@@ -1162,7 +1251,7 @@ export class World {
     const fan = new THREE.Mesh(
       new THREE.CylinderGeometry(1.6, 1.9, 0.5, 20),
       new THREE.MeshStandardMaterial({
-        color: 0x0369a1, emissive: 0x0284c7, emissiveIntensity: 0.7, roughness: 0.4,
+        color: 0xbfe3f7, emissive: 0x38bdf8, emissiveIntensity: 0.55, roughness: 0.4,
       }));
     fan.position.set(x, baseY + 0.25, z);
     this.scene.add(fan);
@@ -1477,7 +1566,7 @@ export class World {
     const finishRing = new THREE.Mesh(
       new THREE.TorusGeometry(2.0, 0.13, 12, 44),
       new THREE.MeshStandardMaterial({
-        color: 0xfacc15, emissive: 0xeab308, emissiveIntensity: 1.0, roughness: 0.3,
+        color: 0xfbbf24, emissive: 0xf59e0b, emissiveIntensity: 0.85, roughness: 0.3,
       }));
     finishRing.position.set(this.finishPos.x, this.finishPos.y + 2.0, this.finishPos.z);
     finishRing.name = 'finish-ring';
@@ -1563,7 +1652,7 @@ export class World {
     }
     if (this.groundMat) {
       this.groundMat.emissiveIntensity += Math.sin(this.time * 1.7) * dt * 0.06;
-      this.groundMat.emissiveIntensity = Math.max(0.18, Math.min(0.75, this.groundMat.emissiveIntensity));
+      this.groundMat.emissiveIntensity = Math.max(0.08, Math.min(0.3, this.groundMat.emissiveIntensity));
     }
     for (const g of this.pulsingGlows) {
       g.sprite.scale.setScalar(g.base * (1 + Math.sin(this.time * 2.6 + g.phase) * 0.14));
@@ -1585,6 +1674,8 @@ export class World {
         obj.position.y = obj.userData.baseY + Math.sin(this.time * 0.45 + obj.userData.phase) * 0.8;
       } else if (obj.name === 'theme-orb') {
         obj.rotation.y += dt * 1.8;
+      } else if (obj.name === 'cloud') {
+        obj.position.x = obj.userData.baseX + Math.sin(this.time * 0.05 + obj.userData.phase) * 6;
       }
     });
     for (const star of this.stars) {
