@@ -27,7 +27,7 @@ export class Player {
   public lookGraceUntil = 0;
 
   private readonly walkSpeed = 6.5;
-  private readonly sprintSpeed = 10.5;
+  private readonly sprintSpeed = 8.8;
   private readonly jumpSpeed = 7.8;
   private readonly gravity = 21;
 
