@@ -57,6 +57,7 @@ export class Game {
   private pushCooldown = 0;
   private remotePushTilt = 0;
   private lastRaceId = 0;
+  private startResendTimer: ReturnType<typeof setInterval> | null = null;
   private touchMode = false;
   private finishCountdown = 0; // >0: 10s end-of-race countdown running
   private lastFinishShown = -1;
@@ -355,11 +356,22 @@ export class Game {
           msUntilStart: Math.max(0, 3000 - (performance.now() - sentAt)),
         });
         sendStart();
-        // MQTT QoS 0 can drop a packet; repeat so the guest reliably
-        // leaves the menu. The guest dedups by raceId, and msUntilStart
-        // keeps a late-arriving copy from restarting the countdown late.
-        window.setTimeout(sendStart, 600);
-        window.setTimeout(sendStart, 1400);
+        // MQTT QoS 0 can drop packets, and a phone guest may be mid-
+        // reconnect when the race starts: keep resending until the guest
+        // proves it entered the race (its state messages carry raceId),
+        // up to ~45s. The guest dedups by raceId, and msUntilStart keeps
+        // a late-arriving copy from restarting the countdown late.
+        if (this.startResendTimer) clearInterval(this.startResendTimer);
+        let resends = 0;
+        this.startResendTimer = setInterval(() => {
+          resends += 1;
+          if (resends > 30 || this.lastRaceId !== raceId) {
+            if (this.startResendTimer) clearInterval(this.startResendTimer);
+            this.startResendTimer = null;
+            return;
+          }
+          sendStart();
+        }, 1500);
         this.beginCountdown();
       } else if (!this.net.connected && this.state !== 'paused') {
         // Single player also gets a proper 3-2-1 start.
@@ -798,6 +810,21 @@ export class Game {
       .forEach((b) => { b.disabled = !enabled; b.classList.toggle('race-locked', !enabled); });
   }
 
+  /** Guest entering a race (start packet, or self-heal from state/push). */
+  private enterRace(level: number, raceId: number, countdownSeconds: number): void {
+    try {
+      this.closeOnlineOverlay();
+      if (level !== this.level) this.loadLevel(level);
+      this.resetGame();
+      this.beginCountdown(countdownSeconds);
+      this.enterPlayingState(this.shouldShowTouch());
+      if (raceId) this.lastRaceId = raceId;
+    } catch (err) {
+      // Leave lastRaceId unmarked so the host's next resend retries.
+      console.error('enterRace failed, will retry on resend', err);
+    }
+  }
+
   private beginCountdown(seconds = 3): void {
     this.countdown = Math.min(3, Math.max(0, seconds));
     this.lastCountdownShown = -1;
@@ -859,6 +886,23 @@ export class Game {
       } else if (msg.type === 'state') {
         this.remoteTarget.set(msg.x, msg.y, msg.z);
         this.remoteYaw = msg.yaw;
+        // Host: guest state carrying our raceId proves it entered the
+        // race, so stop resending start.
+        if (this.net.isHost && msg.raceId && msg.raceId === this.lastRaceId &&
+            this.startResendTimer) {
+          clearInterval(this.startResendTimer);
+          this.startResendTimer = null;
+        }
+        // Guest self-heal: host state messages only flow while the host
+        // is racing. If ours still shows the menu, the start packet was
+        // lost (or its handling failed) — enter the race from here
+        // instead of staying stuck on the menu UI forever.
+        if (!this.net.isHost && msg.raceId &&
+            (this.state === 'menu' || this.state === 'paused') &&
+            !this.raceEnded && !this.finished) {
+          this.enterRace(msg.level, msg.raceId,
+            Math.max(0, msg.countdown ?? 0));
+        }
       } else if (msg.type === 'level') {
         // Ignore level changes mid-race, including under the pause overlay.
         if (!this.net.isHost && msg.level !== this.level &&
@@ -866,14 +910,21 @@ export class Game {
           this.loadLevel(msg.level);
         }
       } else if (msg.type === 'start') {
-        if (msg.raceId && msg.raceId === this.lastRaceId) return; // unconditional dedup
-        if (msg.raceId) this.lastRaceId = msg.raceId;
-        this.closeOnlineOverlay();
-        if (msg.level !== this.level) this.loadLevel(msg.level);
-        this.resetGame();
-        this.enterPlayingState(this.shouldShowTouch());
-        this.beginCountdown(msg.msUntilStart !== undefined ? msg.msUntilStart / 1000 : 3);
+        // Dedup only a race we actually entered: marking lastRaceId
+        // before processing meant one failed attempt (level load error
+        // on a phone) made every resend get ignored, menu forever.
+        if (msg.raceId && msg.raceId === this.lastRaceId &&
+            (this.state === 'playing' || this.state === 'gameover' ||
+             this.finished)) return;
+        this.enterRace(msg.level, msg.raceId ?? 0,
+          msg.msUntilStart !== undefined ? msg.msUntilStart / 1000 : 3);
       } else if (msg.type === 'push') {
+        // A push means the race is on; if we are somehow still in the
+        // menu (lost start), enter first so the shove lands.
+        if ((this.state === 'menu' || this.state === 'paused') &&
+            !this.net.isHost && !this.raceEnded && !this.finished) {
+          this.enterRace(this.level, this.lastRaceId, 0);
+        }
         if (this.state === 'playing' && this.countdown <= 0) {
           this.player.applyPush(msg.dx, msg.dz, msg.power);
           this.ui.showToast('🫸 被对方推了！');
@@ -1450,6 +1501,7 @@ export class Game {
           x: this.player.position.x, y: this.player.position.y,
           z: this.player.position.z, yaw: this.player.yaw,
           level: this.level, elapsed: this.elapsed,
+          raceId: this.lastRaceId, countdown: Math.max(0, this.countdown),
         });
       }
     }

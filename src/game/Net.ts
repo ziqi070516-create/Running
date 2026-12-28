@@ -3,7 +3,7 @@ import Peer, { type DataConnection } from 'peerjs';
 
 export type NetMessage =
   | { type: 'hello'; name: string; character?: string }
-  | { type: 'state'; x: number; y: number; z: number; yaw: number; level: number; elapsed: number }
+  | { type: 'state'; x: number; y: number; z: number; yaw: number; level: number; elapsed: number; raceId?: number; countdown?: number }
   | { type: 'start'; level: number; raceId?: number; msUntilStart?: number }
   | { type: 'finish'; time: number; msUntilEnd?: number }
   | { type: 'level'; level: number }
@@ -82,7 +82,11 @@ export class Net {
     const client = mqtt.connect(url, {
       clientId: `neon-${Math.random().toString(36).slice(2, 10)}`,
       connectTimeout: 8000,
-      reconnectPeriod: 0,
+      // Phones drop the socket on network switches / backgrounding; without
+      // auto-reconnect a guest silently stops receiving start/push while
+      // the host still sees their avatar. Reconnect + resubscribe (the
+      // connect handler re-announces hello) keeps the race channel alive.
+      reconnectPeriod: 2000,
       clean: true,
     });
     this.client = client;
@@ -158,6 +162,7 @@ export class Net {
           this.send({ type: 'hello', name: this.myName, character: this.myCharacter });
         });
         conn.on('data', (data) => this.handleIncoming(data as NetMessage));
+        conn.on('close', () => { if (this.peerConn === conn) this.peerConn = null; });
       };
       if (this.isHost) {
         this.peer.on('connection', bind);
