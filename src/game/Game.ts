@@ -8,6 +8,7 @@ import { TouchControls } from './TouchControls';
 import { Net } from './Net';
 import { buildNameSprite } from './Nailong';
 import { buildCharacter, setHeldWeapon, setHeldFlash, setKnifeTrail, setCosmetic,
+  setCharacterDetail, setDefaultCharacterDetail,
   makeGhost, COSMETICS, type CharacterId, type CosmeticId } from './Characters';
 import { Effects } from './Effects';
 import { Sound } from './Sound';
@@ -324,6 +325,13 @@ export class Game {
       this.qualityTier !== 'low');
     this.effects.particleScale = this.qualityTier === 'high' ? 1
       : this.qualityTier === 'medium' ? 0.65 : 0.35;
+    // Cat fine detail (whiskers/stripes/toe beans) off on low tier.
+    const detailHigh = this.qualityTier !== 'low';
+    setDefaultCharacterDetail(detailHigh);
+    for (const avatar of [this.remoteAvatar, this.ghostAvatar,
+        this.cloneAvatar, this.peerCloneAvatar]) {
+      if (avatar) setCharacterDetail(avatar, detailHigh);
+    }
   }
 
   private setupSettingsUI(): void {
@@ -1326,8 +1334,8 @@ export class Game {
       ? Math.sin((this.remoteLandTimer / 0.26) * Math.PI) : 0;
     if (body) {
       const bob = airborne ? 0 : Math.abs(Math.sin(t)) * (sprinting ? 0.05 : 0.04);
-      body.position.y = 0.62 + bob - landK * 0.09;
-      body.scale.y = 1.08 * (1 - landK * 0.1);
+      body.position.y = bob - landK * 0.04;
+      body.scale.y = 1 - landK * 0.09;
       // Forward lean: run 8deg, sprint 14deg, fall up to 16deg.
       const lean = airborne ? (vel.y > 0 ? 0.12 : 0.28)
         : sprinting ? 0.24 : hSpeed > 0.4 ? 0.14 : 0;
@@ -1342,11 +1350,33 @@ export class Game {
         ? (vel.y > 0 ? -2.4 : -0.9 + Math.sin(t * 2 + phase) * 0.5)
         : Math.sin(t + phase) * (sprinting ? 0.95 : 0.7);
     }
+    // Legs swing opposite the same-side arm; knees flex on the
+    // swing-through, tuck in the air, crouch on landing.
+    for (const [legName, kneeName, phase] of
+        [['leg-l', 'knee-l', 0], ['leg-r', 'knee-r', Math.PI]] as const) {
+      const leg = this.remoteAvatar.getObjectByName(legName);
+      const knee = this.remoteAvatar.getObjectByName(kneeName);
+      if (!leg) continue;
+      if (airborne) {
+        leg.rotation.x = vel.y > 0 ? 0.55 : -0.35 + Math.sin(t * 2 + phase) * 0.25;
+        if (knee) knee.rotation.x = vel.y > 0 ? -0.85 : -0.45;
+      } else {
+        const swing = Math.sin(t + phase);
+        leg.rotation.x = -swing * (sprinting ? 0.85 : 0.62) + landK * 0.3;
+        if (knee) knee.rotation.x =
+          -Math.max(0, -Math.cos(t + phase)) * 0.75 - landK * 0.55;
+      }
+    }
     const tail = this.remoteAvatar.getObjectByName('tail');
     if (tail) {
-      const wag = sprinting ? 0.18 : airborne ? 0.45 : 0.32;
-      tail.rotation.z = 1.2 + Math.sin(t * 0.9) * wag;
-      tail.rotation.x = airborne ? 0.05 : 0.4;
+      const wag = sprinting ? 0.2 : airborne ? 0.5 : 0.36;
+      tail.rotation.y = Math.sin(t * 0.9) * wag;
+      tail.rotation.x = airborne ? -0.2 : -0.55;
+      // Wave travels down the segmented tail.
+      for (let i = 2; i <= 4; i++) {
+        const seg = this.remoteAvatar.getObjectByName(`tail-${i}`);
+        if (seg) seg.rotation.y = Math.sin(t * 0.9 - i * 0.55) * wag * 0.55;
+      }
     }
     for (const name of ['ear-l', 'ear-r']) {
       const ear = this.remoteAvatar.getObjectByName(name);
@@ -1405,7 +1435,7 @@ export class Game {
     if (mount) {
       const target = this.remoteAiming
         ? new THREE.Vector3(0.32, 1.26, -0.34)
-        : new THREE.Vector3(0.5, 0.82 + (body ? body.position.y - 0.62 : 0), -0.22);
+        : new THREE.Vector3(0.5, 0.7 + (body ? body.position.y : 0), -0.24);
       target.y -= reloadK * 0.2;
       target.x -= reloadK * 0.08 + swingArc * 0.38;
       target.y += swingArc * 0.12;
@@ -1540,13 +1570,21 @@ export class Game {
     this.ghostPrevPos.copy(pos);
     this.ghostAnimTime += dt * (speed > 0.4 ? 11 : 2.5);
     const body = this.ghostAvatar.children[0];
-    if (body) body.position.y = 0.62 + Math.abs(Math.sin(this.ghostAnimTime)) * 0.04;
+    if (body) body.position.y = Math.abs(Math.sin(this.ghostAnimTime)) * 0.04;
     for (const [name, phase] of [['arm-l', 0], ['arm-r', Math.PI]] as const) {
       const arm = this.ghostAvatar.getObjectByName(name);
       if (arm) arm.rotation.x = Math.sin(this.ghostAnimTime + phase) * 0.7;
     }
+    for (const [legName, kneeName, phase] of
+        [['leg-l', 'knee-l', 0], ['leg-r', 'knee-r', Math.PI]] as const) {
+      const leg = this.ghostAvatar.getObjectByName(legName);
+      const knee = this.ghostAvatar.getObjectByName(kneeName);
+      if (leg) leg.rotation.x = -Math.sin(this.ghostAnimTime + phase) * 0.62;
+      if (knee) knee.rotation.x =
+        -Math.max(0, -Math.cos(this.ghostAnimTime + phase)) * 0.75;
+    }
     const tail = this.ghostAvatar.getObjectByName('tail');
-    if (tail) tail.rotation.z = 1.2 + Math.sin(this.ghostAnimTime * 0.9) * 0.32;
+    if (tail) tail.rotation.y = Math.sin(this.ghostAnimTime * 0.9) * 0.36;
   }
 
   private saveGhostIfBest(): void {

@@ -2,10 +2,20 @@ import * as THREE from 'three';
 import { createAllGuns, type GunId } from './guns.js';
 
 /**
- * Online characters (step 3): only the two cats remain.
+ * Online characters: only the two cats.
  * 崽崽 = golden British Shorthair （金渐层）, green eyes;
- * kiki = white cat. Round chibi bodies, ears, wagging tail
- * (animated by Game.updateRemoteAvatar via the 'tail' name).
+ * kiki = white/grey tabby, green eyes.
+ *
+ * Full procedural modeling: a jointed hierarchy (body-root ->
+ * head / arm-l/r with elbows / leg-l/r with knees / segmented tail)
+ * so Game's pose state machine (run swing, sprint lean, jump tuck,
+ * land squash, shove stagger, reload reach, knife swing, item-use
+ * poses) moves real limbs instead of floating spheres. The cat
+ * faces -Z; total height ~1.9 (name label sits at y=2.15).
+ *
+ * Fine detail (whiskers, stripes, toe beans, ear tufts) is tagged
+ * userData.detailHigh and hidden on the low quality tier via
+ * setCharacterDetail / setDefaultCharacterDetail.
  */
 export type CharacterId = 'zaizai' | 'kiki';
 
@@ -14,18 +24,108 @@ export const CHARACTERS: Array<{ id: CharacterId; label: string }> = [
   { id: 'kiki', label: '🤍 kiki' },
 ];
 
+interface CatPalette {
+  fur: number;
+  furLight: number; // cheeks / chest / socks
+  saddle: number; // back two-tone
+  stripe: number;
+  cream: number; // belly / muzzle / paws
+  eye: number;
+  eyeDark: number;
+  innerEar: number;
+  nose: number;
+  pad: number;
+}
+
+const PALETTES: Record<CharacterId, CatPalette> = {
+  // 金渐层: warm golden coat, cream belly/muzzle, orange-brown tabby
+  // stripes, green eyes.
+  zaizai: {
+    fur: 0xf0a24a, furLight: 0xf7c177, saddle: 0xe08a35,
+    stripe: 0xc96a1e, cream: 0xfff1dd, eye: 0x35b567,
+    eyeDark: 0x1e7a46, innerEar: 0xfda4af, nose: 0xf472b6, pad: 0xfb9eb4,
+  },
+  // kiki: snow-white coat, grey tabby saddle/stripes/ear tips/tail
+  // rings, green eyes, pink nose.
+  kiki: {
+    fur: 0xf7f5f2, furLight: 0xffffff, saddle: 0xdde3ea,
+    stripe: 0x8d99a9, cream: 0xfff8ee, eye: 0x35b567,
+    eyeDark: 0x1e7a46, innerEar: 0xffc2d1, nose: 0xf472b6, pad: 0xfb9eb4,
+  },
+};
+
+/** Per-cat material cache: shared materials, fewer shader programs. */
+class Kit {
+  private cache = new Map<string, THREE.MeshStandardMaterial>();
+  constructor() {}
+
+  mat(color: number, roughness = 0.72): THREE.MeshStandardMaterial {
+    const key = `${color}/${roughness}`;
+    let m = this.cache.get(key);
+    if (!m) {
+      m = new THREE.MeshStandardMaterial({ color, roughness });
+      this.cache.set(key, m);
+    }
+    return m;
+  }
+
+  sph(r: number, color: number, x = 0, y = 0, z = 0,
+      sx = 1, sy = 1, sz = 1, detail = false): THREE.Mesh {
+    const seg = r >= 0.16 ? [22, 16] : r >= 0.07 ? [16, 12] : [12, 9];
+    const m = new THREE.Mesh(
+      new THREE.SphereGeometry(r, seg[0], seg[1]), this.mat(color));
+    m.position.set(x, y, z);
+    m.scale.set(sx, sy, sz);
+    if (detail) m.userData.detailHigh = true;
+    return m;
+  }
+
+  /** Capsule along Y, centered. */
+  cap(r: number, len: number, color: number, x = 0, y = 0, z = 0): THREE.Mesh {
+    const m = new THREE.Mesh(
+      new THREE.CapsuleGeometry(r, len, 6, 14), this.mat(color));
+    m.position.set(x, y, z);
+    return m;
+  }
+
+  cone(r: number, h: number, color: number, x = 0, y = 0, z = 0,
+       detail = false): THREE.Mesh {
+    const m = new THREE.Mesh(
+      new THREE.ConeGeometry(r, h, 20), this.mat(color));
+    m.position.set(x, y, z);
+    if (detail) m.userData.detailHigh = true;
+    return m;
+  }
+
+  box(w: number, h: number, d: number, color: number,
+      x = 0, y = 0, z = 0, detail = false): THREE.Mesh {
+    const m = new THREE.Mesh(
+      new THREE.BoxGeometry(w, h, d), this.mat(color));
+    m.position.set(x, y, z);
+    if (detail) m.userData.detailHigh = true;
+    return m;
+  }
+
+  torus(r: number, tube: number, color: number, x = 0, y = 0, z = 0,
+        arc = Math.PI * 2, detail = false): THREE.Mesh {
+    const m = new THREE.Mesh(
+      new THREE.TorusGeometry(r, tube, 10, 28, arc), this.mat(color));
+    m.position.set(x, y, z);
+    if (detail) m.userData.detailHigh = true;
+    return m;
+  }
+}
+
+
+/** Small helpers kept for cosmetics (not palette-shared). */
 function mat(color: number, roughness = 0.65): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({ color, roughness });
 }
-
-function sphere(r: number, color: number, x = 0, y = 0, z = 0,
-                sx = 1, sy = 1, sz = 1): THREE.Mesh {
-  const m = new THREE.Mesh(new THREE.SphereGeometry(r, 20, 14), mat(color));
+function sphere(r: number, color: number, x = 0, y = 0, z = 0): THREE.Mesh {
+  const m = new THREE.Mesh(new THREE.SphereGeometry(r, 16, 12), mat(color));
   m.position.set(x, y, z);
-  m.scale.set(sx, sy, sz);
   return m;
 }
-
 function box(w: number, h: number, d: number, color: number,
              x = 0, y = 0, z = 0): THREE.Mesh {
   const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(color));
@@ -33,70 +133,245 @@ function box(w: number, h: number, d: number, color: number,
   return m;
 }
 
-interface CatPalette {
-  fur: number;
-  furDark: number; // stripes / ear tips / tail rings
-  cream: number;
-  eye: number;
-  innerEar: number;
+function buildHead(p: CatPalette, k: Kit): THREE.Group {
+  const head = new THREE.Group();
+  head.name = 'head';
+  head.position.set(0, 1.3, 0);
+  // Skull + lighter forehead dome.
+  head.add(k.sph(0.4, p.fur, 0, 0, 0, 1.06, 0.94, 0.96));
+  head.add(k.sph(0.31, p.furLight, 0, 0.12, -0.15, 1.0, 0.68, 0.82));
+  for (const side of [-1, 1]) {
+    // Chubby cheeks + cheek fluff points.
+    head.add(k.sph(0.2, p.furLight, side * 0.27, -0.14, -0.19, 0.92, 0.85, 0.9));
+    const fluff = k.cone(0.11, 0.26, p.furLight, side * 0.42, -0.17, -0.04);
+    fluff.rotation.z = -side * 1.95;
+    fluff.scale.set(1, 1, 0.55);
+    head.add(fluff);
+    // Cheek stripes.
+    for (let i = 0; i < 2; i++) {
+      const s = k.box(0.015, 0.035, 0.15, p.stripe,
+        side * 0.415, -0.05 - i * 0.11, -0.17 + i * 0.03, true);
+      s.rotation.set(0.15, side * 0.5, side * 0.25);
+      head.add(s);
+    }
+    // Eye: dark rim, green iris, vertical pupil, double highlight,
+    // upper lid + liner arc.
+    const eye = new THREE.Group();
+    eye.position.set(side * 0.165, 0.05, -0.34);
+    eye.rotation.y = side * 0.18;
+    eye.add(k.sph(0.09, p.eyeDark, 0, 0, 0.008, 0.94, 1.1, 0.52));
+    eye.add(k.sph(0.082, p.eye, 0, 0, -0.012, 0.92, 1.08, 0.55));
+    eye.add(k.sph(0.034, 0x14201a, 0, 0, -0.052, 0.55, 1.55, 0.4));
+    eye.add(k.sph(0.023, 0xffffff, -0.026, 0.034, -0.062));
+    eye.add(k.sph(0.011, 0xffffff, 0.024, -0.036, -0.06, 1, 1, 1, true));
+    const lid = k.sph(0.094, p.fur, 0, 0.062, 0.012, 1.0, 0.52, 0.55);
+    eye.add(lid);
+    const liner = k.torus(0.088, 0.009, 0x4a3428, 0, 0.004, -0.038, Math.PI, true);
+    liner.scale.set(0.95, 1.08, 1);
+    eye.add(liner);
+    head.add(eye);
+    // Ear: outer shell, pink inner, white inner fluff, dark tip tuft.
+    const ear = new THREE.Group();
+    ear.name = side < 0 ? 'ear-l' : 'ear-r';
+    ear.position.set(side * 0.24, 0.29, 0.02);
+    const outer = k.cone(0.175, 0.4, p.fur, 0, 0.15, 0);
+    outer.rotation.z = -side * 0.17;
+    outer.scale.set(1, 1, 0.58);
+    ear.add(outer);
+    const tip = k.cone(0.04, 0.1, p.stripe, side * 0.058, 0.345, 0, true);
+    tip.rotation.z = -side * 0.17;
+    tip.scale.set(1, 1, 0.55);
+    ear.add(tip);
+    const inner = k.cone(0.105, 0.25, p.innerEar, side * 0.012, 0.11, -0.055);
+    inner.rotation.z = -side * 0.17;
+    inner.scale.set(1, 1, 0.38);
+    ear.add(inner);
+    const earFluff = k.cone(0.06, 0.17, p.cream, side * 0.01, 0.08, -0.085, true);
+    earFluff.rotation.z = -side * 0.1;
+    earFluff.scale.set(1, 1, 0.35);
+    ear.add(earFluff);
+    head.add(ear);
+    // Whiskers: three per side fanning from the muzzle.
+    for (let i = 0; i < 3; i++) {
+      const w = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.0035, 0.0018, 0.36, 5),
+        k.mat(0xffffff, 0.4));
+      w.position.set(side * 0.31, -0.09 - i * 0.045, -0.37);
+      w.rotation.set(0, -side * 0.32, side * (1.32 + (i - 1) * 0.16));
+      w.userData.detailHigh = true;
+      head.add(w);
+    }
+    // Blush.
+    const blush = new THREE.Mesh(
+      new THREE.SphereGeometry(0.07, 14, 10),
+      new THREE.MeshStandardMaterial({ color: 0xffa8bc, roughness: 1,
+        transparent: true, opacity: 0.55 }));
+    blush.position.set(side * 0.3, -0.13, -0.3);
+    blush.scale.set(1.15, 0.6, 0.45);
+    head.add(blush);
+  }
+  // Forehead "M" tabby stripes hugging the skull.
+  const mStripes: Array<[number, number, number, number]> = [
+    // x, y, z, tiltZ
+    [0, 0.29, -0.27, 0], [-0.11, 0.28, -0.285, 0.18],
+    [0.11, 0.28, -0.285, -0.18], [-0.21, 0.245, -0.275, 0.38],
+    [0.21, 0.245, -0.275, -0.38],
+  ];
+  for (const [x, y, z, tz] of mStripes) {
+    const s = k.box(0.034, 0.115, 0.016, p.stripe, x, y, z, true);
+    s.rotation.set(-0.85, 0, tz);
+    head.add(s);
+  }
+  // Muzzle: two cream lobes, chin, nose, philtrum, ω mouth.
+  for (const side of [-1, 1]) {
+    head.add(k.sph(0.102, p.cream, side * 0.09, -0.17, -0.315, 1.05, 0.8, 0.85));
+    const mouth = k.torus(0.042, 0.0085, 0x9a5b4f,
+      side * 0.042, -0.195, -0.405, Math.PI * 0.85, true);
+    mouth.rotation.z = Math.PI * 1.08 + side * 0.12;
+    head.add(mouth);
+  }
+  head.add(k.sph(0.09, p.cream, 0, -0.255, -0.29, 1.15, 0.68, 0.8));
+  head.add(k.sph(0.044, p.nose, 0, -0.095, -0.41, 1.35, 0.78, 0.62));
+  head.add(k.box(0.013, 0.05, 0.012, 0xd97b8f, 0, -0.155, -0.412, true));
+  return head;
 }
 
-const PALETTES: Record<CharacterId, CatPalette> = {
-  // 金渐层: warm golden coat, cream belly/muzzle, green eyes.
-  zaizai: { fur: 0xf2a950, furDark: 0xd97c2b, cream: 0xfff3e0, eye: 0x2e9e5b, innerEar: 0xfda4af },
-  // White cat: snow fur, soft grey-cream shading, blue eyes.
-  kiki: { fur: 0xffffff, furDark: 0xd8dee9, cream: 0xf6f8fc, eye: 0x2e9e5b, innerEar: 0xffc2d1 },
-};
+function buildArm(p: CatPalette, k: Kit, side: -1 | 1): THREE.Group {
+  const arm = new THREE.Group();
+  arm.name = side < 0 ? 'arm-l' : 'arm-r';
+  arm.position.set(side * 0.4, 0.96, -0.04);
+  arm.add(k.sph(0.145, p.fur, 0, 0.01, 0, 0.95, 1.05, 0.95)); // shoulder
+  const upper = k.cap(0.105, 0.13, p.fur, side * 0.025, -0.13, 0);
+  upper.rotation.z = side * 0.14;
+  arm.add(upper);
+  const band = k.torus(0.106, 0.013, p.stripe, side * 0.038, -0.17, 0,
+    Math.PI * 2, true);
+  band.rotation.x = Math.PI / 2;
+  band.rotation.z = side * 0.14;
+  arm.add(band);
+  // Elbow: forearm bends forward (rotation.x > 0 brings the paw to
+  // the front). Right paw rests near the held-weapon grip; Game
+  // drives the shoulder, the elbow keeps its natural bend.
+  const elbow = new THREE.Group();
+  elbow.name = side < 0 ? 'elbow-l' : 'elbow-r';
+  elbow.position.set(side * 0.05, -0.24, 0);
+  elbow.rotation.x = side > 0 ? 0.85 : 0.4;
+  elbow.add(k.sph(0.095, p.fur, 0, 0, 0));
+  elbow.add(k.cap(0.088, 0.1, p.furLight, 0, -0.1, 0)); // sock forearm
+  const paw = new THREE.Group();
+  paw.position.set(0, -0.21, -0.01);
+  paw.add(k.sph(0.115, p.cream, 0, 0, 0, 0.95, 0.82, 1.12));
+  // Toe beans on the front of the paw.
+  paw.add(k.sph(0.046, p.pad, 0, -0.035, -0.095, 1.15, 0.85, 0.5, true));
+  for (const dx of [-0.055, 0, 0.055]) {
+    paw.add(k.sph(0.021, p.pad, dx, 0.035, -0.1, 1, 1.15, 0.55, true));
+  }
+  elbow.add(paw);
+  arm.add(elbow);
+  return arm;
+}
+
+function buildLeg(p: CatPalette, k: Kit, side: -1 | 1): THREE.Group {
+  const leg = new THREE.Group();
+  leg.name = side < 0 ? 'leg-l' : 'leg-r';
+  leg.position.set(side * 0.2, 0.46, 0.03);
+  // Haunch + thigh.
+  leg.add(k.sph(0.175, p.fur, side * 0.06, 0.03, 0.05, 0.92, 1.18, 1.08));
+  const thigh = k.cap(0.135, 0.11, p.fur, side * 0.02, -0.12, 0);
+  thigh.rotation.z = side * 0.08;
+  leg.add(thigh);
+  const knee = new THREE.Group();
+  knee.name = side < 0 ? 'knee-l' : 'knee-r';
+  knee.position.set(side * 0.035, -0.25, 0);
+  knee.add(k.sph(0.1, p.fur, 0, 0, 0));
+  knee.add(k.cap(0.095, 0.07, p.furLight, 0, -0.08, 0)); // sock shin
+  const band = k.torus(0.096, 0.012, p.stripe, 0, -0.045, 0,
+    Math.PI * 2, true);
+  band.rotation.x = Math.PI / 2;
+  knee.add(band);
+  // Foot pointing forward with toe bumps + front pads.
+  const foot = new THREE.Group();
+  foot.position.set(0, -0.16, -0.05);
+  foot.add(k.sph(0.13, p.cream, 0, 0, 0, 0.95, 0.55, 1.45));
+  for (const dx of [-0.065, 0, 0.065]) {
+    foot.add(k.sph(0.048, p.cream, dx, -0.015, -0.165, 1, 0.72, 1));
+    foot.add(k.sph(0.02, p.pad, dx, -0.045, -0.195, 1, 0.7, 0.6, true));
+  }
+  knee.add(foot);
+  leg.add(knee);
+  return leg;
+}
+
+function buildTail(p: CatPalette, k: Kit): THREE.Group {
+  // Segmented chain curling up over the back; Game wags the base
+  // (rotation.y) and waves the mid segments. Each segment extends
+  // along +Z from its joint, tapering, with a stripe ring.
+  const tail = new THREE.Group();
+  tail.name = 'tail';
+  tail.position.set(0.1, 0.54, 0.34);
+  tail.rotation.x = -0.55;
+  const radii = [0.088, 0.082, 0.074, 0.064];
+  const curls = [0, -0.32, -0.42, -0.5];
+  let parent: THREE.Group = tail;
+  for (let i = 0; i < 4; i++) {
+    const seg = new THREE.Group();
+    seg.name = `tail-${i + 1}`;
+    if (i > 0) seg.position.set(0, 0, 0.19);
+    seg.rotation.x = curls[i];
+    const body = k.cap(radii[i], 0.12, p.fur, 0, 0, 0.095);
+    body.rotation.x = Math.PI / 2;
+    seg.add(body);
+    if (i < 3) {
+      const ring = k.torus(radii[i] + 0.002, 0.012, p.stripe, 0, 0, 0.155);
+      seg.add(ring);
+    }
+    parent.add(seg);
+    parent = seg;
+  }
+  const tip = k.sph(0.062, p.stripe, 0, 0, 0.19, 1, 1, 1.3);
+  parent.add(tip);
+  return tail;
+}
 
 function buildCat(id: CharacterId): THREE.Group {
   const p = PALETTES[id];
-  const g = new THREE.Group();
-  // Round body (children[0] is bobbed by the run animation; keep the
-  // body first and its base y at 0.62).
-  g.add(sphere(0.42, p.fur, 0, 0.62, 0, 1.02, 1.08, 0.96));
-  g.add(sphere(0.29, p.cream, 0, 0.55, -0.26, 0.95, 1.15, 0.6)); // belly
-  // Big round head with chubby cheeks.
-  g.add(sphere(0.4, p.fur, 0, 1.32, 0, 1.08, 0.96, 0.98));
-  g.add(sphere(0.19, p.cream, 0, 1.19, -0.31, 1.25, 0.75, 0.9)); // muzzle
+  const k = new Kit();
+  // children[0] of the avatar: whole-cat root Game bobs / leans /
+  // squashes (pivot at the feet).
+  const root = new THREE.Group();
+  root.name = 'body-root';
+  // Torso: hips + chest, cream belly bib, two-tone back saddle,
+  // neck ruff, flank + back stripes.
+  root.add(k.sph(0.4, p.fur, 0, 0.52, 0.02, 1.02, 0.98, 0.96));
+  root.add(k.sph(0.38, p.fur, 0, 0.84, -0.02, 1.0, 1.06, 0.93));
+  root.add(k.sph(0.39, p.saddle, 0, 0.8, 0.13, 0.97, 1.12, 0.82));
+  root.add(k.sph(0.3, p.cream, 0, 0.66, -0.23, 0.88, 1.28, 0.6));
+  root.add(k.sph(0.22, p.cream, 0, 1.0, -0.24, 0.95, 1.0, 0.62));
+  const ruff = k.torus(0.3, 0.105, p.furLight, 0, 1.08, -0.02);
+  ruff.rotation.x = Math.PI / 2 - 0.12;
+  ruff.scale.set(1, 0.92, 0.8);
+  root.add(ruff);
   for (const side of [-1, 1]) {
-    const ear = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.34, 4), mat(p.fur));
-    ear.position.set(side * 0.25, 1.72, 0);
-    ear.rotation.z = -side * 0.22;
-    ear.name = side < 0 ? 'ear-l' : 'ear-r';
-    g.add(ear);
-    const inner = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.19, 4), mat(p.innerEar));
-    inner.position.set(side * 0.25, 1.7, -0.06);
-    inner.rotation.z = -side * 0.22;
-    g.add(inner);
-    // Eyes: colored iris + dark pupil + highlight.
-    g.add(sphere(0.075, p.eye, side * 0.17, 1.42, -0.34));
-    g.add(sphere(0.038, 0x1f2937, side * 0.17, 1.42, -0.4));
-    g.add(sphere(0.024, 0xffffff, side * 0.145, 1.47, -0.405));
-    // Blush.
-    g.add(sphere(0.07, 0xffb3c1, side * 0.3, 1.26, -0.3, 1.1, 0.6, 0.5));
-    const arm = sphere(0.12, p.fur, side * 0.46, 0.72, -0.05, 0.8, 1.25, 0.8);
-    arm.rotation.z = side * 0.5;
-    arm.name = side < 0 ? 'arm-l' : 'arm-r';
-    g.add(arm);
-    g.add(sphere(0.15, p.cream, side * 0.2, 0.09, -0.1, 1, 0.55, 1.35)); // feet
-    // Forehead stripes (golden shading on 崽崽, faint grey on kiki).
-    g.add(box(0.05, 0.15, 0.02, p.furDark, side * 0.14, 1.65, -0.31));
-    g.add(box(0.05, 0.12, 0.02, p.furDark, side * 0.27, 1.6, -0.28));
+    for (let i = 0; i < 3; i++) {
+      const s = k.box(0.018, 0.045, 0.2, p.stripe,
+        side * 0.395, 0.6 + i * 0.17, 0.06, true);
+      s.rotation.set(0.1, side * 0.35, side * 0.15);
+      root.add(s);
+    }
   }
-  g.add(box(0.05, 0.15, 0.02, p.furDark, 0, 1.67, -0.32));
-  g.add(sphere(0.042, 0xf472b6, 0, 1.25, -0.48, 1.3, 0.8, 0.6)); // nose
-  // Curled tail with darker rings; Game wags it via rotation.z.
-  const tail = new THREE.Group();
-  const tailCurve = new THREE.Mesh(
-    new THREE.TorusGeometry(0.32, 0.075, 10, 22, Math.PI * 1.25), mat(p.fur));
-  tail.add(tailCurve);
-  const tip = sphere(0.085, p.furDark, -0.3, 0.18, 0);
-  tail.add(tip);
-  tail.position.set(0.28, 0.55, 0.36);
-  tail.rotation.set(0.4, 0.6, 1.2);
-  tail.name = 'tail';
-  g.add(tail);
-  // Sprint trail ribbon (spec: 1.5m orange->pink), toggled by Game.
+  for (let i = 0; i < 3; i++) {
+    const s = k.box(0.24 - i * 0.04, 0.04, 0.018, p.stripe,
+      0, 0.68 + i * 0.18, 0.465 - i * 0.04, true);
+    s.rotation.x = 0.35 + i * 0.18;
+    root.add(s);
+  }
+  root.add(buildHead(p, k));
+  root.add(buildArm(p, k, -1));
+  root.add(buildArm(p, k, 1));
+  root.add(buildLeg(p, k, -1));
+  root.add(buildLeg(p, k, 1));
+  root.add(buildTail(p, k));
+  // Sprint trail ribbon (spec: 1.5m orange), toggled by Game.
   const trail = new THREE.Mesh(
     new THREE.PlaneGeometry(0.36, 1.5),
     new THREE.MeshBasicMaterial({ color: 0xff6b2c, transparent: true,
@@ -106,22 +381,38 @@ function buildCat(id: CharacterId): THREE.Group {
   trail.rotation.x = Math.PI / 2 - 0.18;
   trail.name = 'sprint-trail';
   trail.visible = false;
-  g.add(trail);
-  return g;
+  root.add(trail);
+  return root;
+}
+
+let defaultDetailHigh = true;
+
+/** Quality hook: low tier hides fine detail on future avatars. */
+export function setDefaultCharacterDetail(high: boolean): void {
+  defaultDetailHigh = high;
+}
+
+/** Show/hide fine detail (whiskers, stripes, toe beans) on an avatar. */
+export function setCharacterDetail(avatar: THREE.Group, high: boolean): void {
+  avatar.traverse((obj) => {
+    if (obj.userData.detailHigh) obj.visible = high;
+  });
 }
 
 export function buildCharacter(id: CharacterId): THREE.Group {
-  const g = buildCat(id === 'zaizai' ? 'zaizai' : 'kiki'); // legacy ids -> kiki
+  const g = new THREE.Group();
+  const root = buildCat(id === 'zaizai' ? 'zaizai' : 'kiki'); // legacy ids -> kiki
+  g.add(root);
   g.add(buildHeldWeapons());
   for (const cosmetic of COSMETICS) {
-    if (cosmetic.id !== 'none') g.add(buildCosmetic(cosmetic.id));
+    if (cosmetic.id !== 'none') root.add(buildCosmetic(cosmetic.id));
   }
   g.traverse((obj) => {
     if (obj instanceof THREE.Mesh) obj.castShadow = true;
   });
+  if (!defaultDetailHigh) setCharacterDetail(g, false);
   return g;
 }
-
 /**
  * Held weapon mount (online/ghost): all five gun models scaled to cat
  * size on the right paw, toggled by setHeldWeapon. Gun forward is -Z,
@@ -132,7 +423,7 @@ export function buildCharacter(id: CharacterId): THREE.Group {
 function buildHeldWeapons(): THREE.Group {
   const mount = new THREE.Group();
   mount.name = 'held-weapon';
-  mount.position.set(0.5, 0.82, -0.22);
+  mount.position.set(0.5, 0.7, -0.24);
   const guns = createAllGuns();
   for (const id of Object.keys(guns) as GunId[]) {
     const model = guns[id].group;
@@ -212,39 +503,39 @@ function buildCosmetic(id: Exclude<CosmeticId, 'none'>): THREE.Group {
   g.visible = false;
   if (id === 'scarf') {
     const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(0.33, 0.115, 12, 28), mat(0xff6b2c));
-    ring.position.set(0, 1.04, -0.02);
+      new THREE.TorusGeometry(0.335, 0.085, 12, 28), mat(0xff6b2c));
+    ring.position.set(0, 1.07, -0.02);
     ring.rotation.x = Math.PI / 2 - 0.18;
     g.add(ring);
-    const flap = box(0.17, 0.36, 0.05, 0xff6b2c, 0.24, 0.76, -0.3);
+    const flap = box(0.16, 0.3, 0.05, 0xff6b2c, 0.24, 0.82, -0.37);
     flap.rotation.set(0.15, 0, 0.18);
     g.add(flap);
-    const stripe = box(0.17, 0.06, 0.055, 0xfff3e0, 0.265, 0.63, -0.325);
+    const stripe = box(0.16, 0.055, 0.055, 0xfff3e0, 0.262, 0.71, -0.392);
     stripe.rotation.set(0.15, 0, 0.18);
     g.add(stripe);
   } else if (id === 'goggles') {
     const strap = new THREE.Mesh(
       new THREE.TorusGeometry(0.405, 0.035, 10, 32), mat(0x2b2d42));
-    strap.position.set(0, 1.5, 0);
+    strap.position.set(0, 1.43, 0);
     strap.rotation.x = Math.PI / 2 - 0.12;
     strap.scale.set(1.05, 0.98, 1);
     g.add(strap);
     for (const side of [-1, 1]) {
       const rim = new THREE.Mesh(
         new THREE.TorusGeometry(0.115, 0.028, 10, 24), mat(0xff6b2c));
-      rim.position.set(side * 0.17, 1.5, -0.37);
+      rim.position.set(side * 0.165, 1.4, -0.4);
       g.add(rim);
       const lens = new THREE.Mesh(
         new THREE.CylinderGeometry(0.105, 0.105, 0.03, 24),
         new THREE.MeshStandardMaterial({ color: 0x8cdcff, roughness: 0.15,
           transparent: true, opacity: 0.75 }));
       lens.rotation.x = Math.PI / 2;
-      lens.position.set(side * 0.17, 1.5, -0.37);
+      lens.position.set(side * 0.165, 1.4, -0.4);
       g.add(lens);
     }
-    g.add(box(0.1, 0.04, 0.04, 0x2b2d42, 0, 1.5, -0.38)); // bridge
+    g.add(box(0.1, 0.04, 0.04, 0x2b2d42, 0, 1.4, -0.41)); // bridge
   } else if (id === 'bow') {
-    g.position.set(0.36, 1.8, -0.04);
+    g.position.set(0.34, 1.74, -0.02);
     g.rotation.z = -0.25;
     for (const side of [-1, 1]) {
       const wing = new THREE.Mesh(
@@ -258,7 +549,7 @@ function buildCosmetic(id: Exclude<CosmeticId, 'none'>): THREE.Group {
   } else {
     const ring = new THREE.Mesh(
       new THREE.TorusGeometry(0.325, 0.045, 10, 28), mat(0xff5c8a));
-    ring.position.set(0, 1.0, -0.02);
+    ring.position.set(0, 1.04, -0.02);
     ring.rotation.x = Math.PI / 2 - 0.15;
     g.add(ring);
     const star = new THREE.Mesh(
@@ -266,7 +557,7 @@ function buildCosmetic(id: Exclude<CosmeticId, 'none'>): THREE.Group {
       new THREE.MeshStandardMaterial({ color: 0xffc93c, roughness: 0.3,
         emissive: 0x8a5a00, emissiveIntensity: 0.35 }));
     star.scale.set(1, 1.15, 0.4);
-    star.position.set(0, 0.84, -0.35);
+    star.position.set(0, 0.87, -0.41);
     g.add(star);
   }
   return g;
