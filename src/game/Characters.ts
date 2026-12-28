@@ -510,12 +510,27 @@ function buildHeldWeapons(): THREE.Group {
   const mount = new THREE.Group();
   mount.name = 'held-weapon';
   mount.position.set(0.38, 0.72, -0.44);
-  mount.rotation.y = -0.12;;
+  mount.rotation.y = -0.12;
   const guns = createAllGuns();
+  // Per-weapon grip offsets: each model's grip sits at a different
+  // local point, so one shared mount left the knife hanging beside
+  // the leg and the sniper poking too far forward. Knife also cants
+  // blade-up so it reads as held, not dangling.
+  const gripPose: Record<GunId, { pos: [number, number, number]; rotX: number; rotZ: number }> = {
+    knife: { pos: [0, 0.04, 0.14], rotX: 0.75, rotZ: 0.3 },
+    pistol: { pos: [0, 0.03, 0.08], rotX: 0, rotZ: 0 },
+    rifle: { pos: [0, 0, 0], rotX: 0, rotZ: 0 },
+    shotgun: { pos: [0, 0.01, 0.04], rotX: 0, rotZ: 0 },
+    sniper: { pos: [0, 0.02, 0.14], rotX: 0, rotZ: 0 },
+  };
   for (const id of Object.keys(guns) as GunId[]) {
     const model = guns[id].group;
     model.name = `held-${id}`;
     model.scale.setScalar(id === 'pistol' ? 1.05 : id === 'knife' ? 1.15 : 1.2);
+    const pose = gripPose[id];
+    model.position.set(...pose.pos);
+    model.rotation.x += pose.rotX;
+    model.rotation.z += pose.rotZ;
     model.visible = id === 'rifle';
     // Muzzle flash for the remote firing state, at the gun's marker.
     const flash = new THREE.Mesh(
