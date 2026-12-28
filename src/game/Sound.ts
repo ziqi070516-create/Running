@@ -148,4 +148,9 @@ export class Sound {
   public eventShortcut(): void { this.tone(520, 1040, 0.28, 'square', 0.18); this.noise(0.3, 0.16, 2400, 0.05); }
   public comboBoost(): void { this.tone(740, 1480, 0.32, 'sawtooth', 0.16); this.noise(0.25, 0.12, 3200); }
   public push(): void { this.noise(0.18, 0.4, 800); this.tone(180, 70, 0.18, 'triangle', 0.4); }
+  public itemGain(): void { this.tone(880, 880, 0.09, 'sine', 0.3); this.tone(1318, 1318, 0.16, 'sine', 0.3, 0.08); }
+  public itemUse(): void { this.tone(660, 1320, 0.18, 'triangle', 0.3); this.noise(0.15, 0.18, 3000); }
+  public slip(): void { this.tone(900, 300, 0.35, 'sine', 0.3); this.noise(0.25, 0.2, 1200); }
+  public shieldBreak(): void { this.noise(0.2, 0.35, 4200); this.tone(1568, 784, 0.2, 'triangle', 0.28); }
+  public smoke(): void { this.noise(0.5, 0.3, 600, 0, 'bandpass'); }
 }

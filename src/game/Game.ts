@@ -13,6 +13,10 @@ import { Effects } from './Effects';
 import { Sound } from './Sound';
 import { dailyChallenge, dailyBestKey, mulberry32, todayKey,
   type DailyChallenge, type DailyModId } from './Daily';
+import { ITEM_DEFS, ITEM_GRANT_COOLDOWN, ITEM_CHARGE_HITS, ITEM_BOX_RESPAWN,
+  rollItem, buildItemBox, buildBanana, buildShieldBubble, emojiSprite,
+  type ItemId } from './Items';
+import type { ItemSnapshot } from './Net';
 
 const LEVEL_NAMES = ['', '熔岩浮岛', '闪烁平台 + 传送门', '狂风 + 低重力',
   '墙壁跑 + 抓钩（E）', '熔岩长征（长路线）', '狂风峡谷（长路线）',
@@ -130,6 +134,47 @@ export class Game {
   // guest recomputes the identical variant from the seed.
   private daily: DailyChallenge | null = null;
   private eventBeamT = 0;
+  // Item battle （道具战）: dual-channel gain (course boxes + 3-hit
+  // charge), one shared held slot + grant cooldown, host-authoritative
+  // online protocol with idempotent ids and state-snapshot reconcile.
+  private itemsEnabled = true; // user setting
+  private raceItems = true; // effective this race (host setting online)
+  private heldItem: ItemId | null = null;
+  private itemCharge = 0;
+  private itemGrantCd = 0;
+  private peerGrantCd = 0; // host-side mirror of the guest's cooldown
+  private itemSeq = 0;
+  private readonly seenItemMsgs = new Set<string>();
+  private peerHeldItem: ItemId | null = null;
+  private peerFx = { shield: 0, magnet: 0, clone: 0, smoke: 0, grapple: false };
+  private shieldTimer = 0;
+  private magnetTimer = 0;
+  private cloneTimer = 0;
+  private smokeTimer = 0;
+  private grappleOverload = false;
+  private itemBoxes: Array<{ id: string; mesh: THREE.Group;
+    pos: THREE.Vector3; taken: boolean; respawn: number }> = [];
+  private bananas: Array<{ id: string; mesh: THREE.Group;
+    pos: THREE.Vector3; owner: 'me' | 'peer'; age: number }> = [];
+  private pendingBoxId: string | null = null;
+  private pendingGrant = false;
+  private pendingGrantTimer = 0;
+  private lastUseId = '';
+  private cloneAvatar: THREE.Group | null = null;
+  private peerCloneAvatar: THREE.Group | null = null;
+  private cloneTrail: Array<{ t: number; x: number; y: number; z: number; yaw: number }> = [];
+  private itemAnimTime = 0;
+  // Item-use animation (first-person paw + remote cat pose).
+  private itemUseCount = 0;
+  private lastUsedItem: ItemId | null = null;
+  private pawGroup: THREE.Group | null = null;
+  private pawItemSprite: THREE.Sprite | null = null;
+  private pawAnimTimer = 0;
+  private pawThrow = false;
+  private remoteItemUseSeen = 0;
+  private remoteItemUseTimer = 0;
+  private remoteItemUseKind: ItemId | null = null;
+  private remoteItemIcon: THREE.Sprite | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -204,6 +249,9 @@ export class Game {
       onPush: () => {
         if (this.state === 'playing') this.tryPush();
       },
+      onItem: () => {
+        if (this.state === 'playing') this.useItem();
+      },
       onAimToggle: () => {
         if (this.state === 'playing' && !this.onlineOverlay) this.toggleAim();
         return this.aiming;
@@ -213,6 +261,7 @@ export class Game {
     this.loadSettings();
     this.loadGhost(this.level);
     this.migrateSave();
+    this.buildItemBoxes();
     this.resetGame();
     this.syncUI();
     this.ui.showMenu('start');
@@ -239,6 +288,8 @@ export class Game {
         this.net.myCosmetic = cosmetic;
       }
       this.ghostEnabled = localStorage.getItem('parkour-ghost') !== 'off';
+      this.itemsEnabled = localStorage.getItem('parkour-items') !== 'off';
+      this.raceItems = this.itemsEnabled;
     } catch { /* storage unavailable */ }
     this.applyQuality();
   }
@@ -319,6 +370,17 @@ export class Game {
     if (soundSel) {
       soundSel.value = this.sound.enabled ? 'on' : 'off';
       soundSel.addEventListener('change', () => this.sound.setEnabled(soundSel.value === 'on'));
+    }
+    const itemsSel = document.getElementById('setting-items') as HTMLSelectElement | null;
+    if (itemsSel) {
+      itemsSel.value = this.itemsEnabled ? 'on' : 'off';
+      itemsSel.addEventListener('change', () => {
+        this.itemsEnabled = itemsSel.value === 'on';
+        try { localStorage.setItem('parkour-items', itemsSel.value); } catch { /* ignore */ }
+        if (!this.net.connected || this.net.isHost) this.raceItems = this.itemsEnabled;
+        this.updateItemHUD();
+        this.ui.showToast(this.itemsEnabled ? '🎁 道具战开' : '🏁 纯竞速（道具关）');
+      });
     }
   }
 
@@ -504,9 +566,10 @@ export class Game {
         const raceId = Date.now();
         this.lastRaceId = raceId;
         const sentAt = performance.now();
+        this.raceItems = this.itemsEnabled;
         const sendStart = () => this.net.send({
           type: 'start' as const, level: this.level, raceId,
-          daily: this.daily?.date,
+          daily: this.daily?.date, items: this.itemsEnabled,
           msUntilStart: Math.max(0, 3000 - (performance.now() - sentAt)),
         });
         sendStart();
@@ -715,6 +778,7 @@ export class Game {
         if (e.code === 'KeyQ') this.switchWeapon(this.weapon.currentIndex + 1);
         if (e.code === 'KeyE') this.tryGrapple();
         if (e.code === 'KeyV') this.tryPush();
+        if (e.code === 'KeyG') this.useItem();
       }
       if (e.code === 'KeyF' && !e.repeat) {
         this.toggleFullscreen();
@@ -966,12 +1030,15 @@ export class Game {
 
   /** Guest entering a race (start packet, or self-heal from state/push). */
   private enterRace(level: number, raceId: number, countdownSeconds: number,
-                    dailyDate: string | null = null): void {
+                    dailyDate: string | null = null,
+                    items?: boolean): void {
     try {
       this.closeOnlineOverlay();
       if (level !== this.level || (this.daily?.date ?? null) !== dailyDate) {
         this.loadLevel(level, dailyDate);
       }
+      // Host's item-battle setting governs the race.
+      if (items !== undefined) this.raceItems = items;
       this.resetGame();
       this.beginCountdown(countdownSeconds);
       this.enterPlayingState(this.shouldShowTouch());
@@ -1014,6 +1081,7 @@ export class Game {
     this.net.onConnected = () => {
       if (!this.remoteAvatar) {
         this.remoteAvatar = buildCharacter((this.net.peerCharacter as CharacterId) || 'zaizai');
+        this.remoteAvatar.add(buildShieldBubble());
         this.remoteAvatar.userData.character = this.net.peerCharacter;
         setHeldWeapon(this.remoteAvatar, this.remoteWeapon);
         setCosmetic(this.remoteAvatar, this.net.peerCosmetic);
@@ -1033,6 +1101,7 @@ export class Game {
           const pos = this.remoteAvatar.position.clone();
           this.scene.remove(this.remoteAvatar);
           this.remoteAvatar = buildCharacter(this.net.peerCharacter as CharacterId);
+          this.remoteAvatar.add(buildShieldBubble());
           this.remoteAvatar.userData.character = this.net.peerCharacter;
           this.remoteAvatar.position.copy(pos);
           this.scene.add(this.remoteAvatar);
@@ -1073,6 +1142,17 @@ export class Game {
           }
           this.remoteSwingSeen = msg.swing;
         }
+        // Item-use pose: align to sender phase (throw vs activate).
+        if (typeof msg.itemUse === 'number') {
+          if (msg.itemUse > this.remoteItemUseSeen) {
+            const phase = typeof msg.itemUseT === 'number' && msg.itemUseT >= 0
+              ? Math.min(1, msg.itemUseT) : 0;
+            this.remoteItemUseTimer = 0.55 * (1 - phase);
+            this.remoteItemUseKind = (msg.itemUseKind as ItemId) ?? null;
+            this.showRemoteItemIcon(this.remoteItemUseKind);
+          }
+          this.remoteItemUseSeen = msg.itemUse;
+        }
         // Host: guest state carrying our raceId proves it entered the
         // race, so stop resending start.
         if (this.net.isHost && msg.raceId && msg.raceId === this.lastRaceId &&
@@ -1088,7 +1168,8 @@ export class Game {
             (this.state === 'menu' || this.state === 'paused') &&
             !this.raceEnded && !this.finished) {
           this.enterRace(msg.level, msg.raceId,
-            Math.max(0, msg.countdown ?? 0), msg.daily ?? null);
+            Math.max(0, msg.countdown ?? 0), msg.daily ?? null,
+            msg.item ? true : undefined);
         }
         // Event snapshot reconcile (host authoritative set for the
         // guest; guest pending set as requests for the host). Runs
@@ -1097,6 +1178,16 @@ export class Game {
         if (msg.events && msg.level === this.level &&
             msg.raceId === this.lastRaceId && this.state !== 'menu') {
           for (const eventId of msg.events) this.applyEvent(eventId, 'remote');
+        }
+        // Item snapshot reconcile (held/fx display; host boxes/bananas
+        // authoritative — reconnects land on the same item state).
+        if (msg.item && msg.level === this.level &&
+            msg.raceId === this.lastRaceId && this.state !== 'menu') {
+          this.reconcileItemSnapshot(msg.item);
+        }
+      } else if (msg.type === 'item') {
+        if (msg.raceId === this.lastRaceId && this.state !== 'menu') {
+          this.handleItemMessage(msg);
         }
       } else if (msg.type === 'event') {
         if (msg.raceId === this.lastRaceId && this.state !== 'menu') {
@@ -1109,6 +1200,10 @@ export class Game {
              (this.daily?.date ?? null) !== (msg.daily ?? null)) &&
             this.state !== 'playing' && this.state !== 'paused') {
           this.loadLevel(msg.level, msg.daily ?? null);
+          if (msg.items !== undefined) {
+            this.raceItems = msg.items;
+            this.resetGame();
+          }
         }
       } else if (msg.type === 'start') {
         // Dedup only a race we actually entered: marking lastRaceId
@@ -1119,7 +1214,7 @@ export class Game {
              this.finished)) return;
         this.enterRace(msg.level, msg.raceId ?? 0,
           msg.msUntilStart !== undefined ? msg.msUntilStart / 1000 : 3,
-          msg.daily ?? null);
+          msg.daily ?? null, msg.items);
       } else if (msg.type === 'push') {
         // A push means the race is on; if we are somehow still in the
         // menu (lost start), enter first so the shove lands.
@@ -1128,8 +1223,17 @@ export class Game {
           this.enterRace(this.level, this.lastRaceId, 0, this.daily?.date ?? null);
         }
         if (this.state === 'playing' && this.countdown <= 0) {
-          this.player.applyPush(msg.dx, msg.dz, msg.power);
-          this.ui.showToast('🫸 被对方推了！');
+          if (this.raceItems && this.shieldTimer > 0) {
+            this.shieldTimer = 0;
+            this.sound.shieldBreak();
+            this.ui.showToast('🛡️ 护盾挡住了推挤！');
+            this.net.send({ type: 'item', raceId: this.lastRaceId,
+              id: this.itemMsgId(), action: 'blocked', item: 'shield',
+              from: this.net.isHost ? 'host' : 'guest' });
+          } else {
+            this.player.applyPush(msg.dx, msg.dz, msg.power);
+            this.ui.showToast('🫸 被对方推了！');
+          }
         }
       } else if (msg.type === 'finish') {
         if (this.peerFinishTime !== null) return; // repeated packet
@@ -1233,6 +1337,7 @@ export class Game {
     for (const [name, phase] of [['arm-l', 0], ['arm-r', Math.PI]] as const) {
       const arm = this.remoteAvatar.getObjectByName(name);
       if (!arm) continue;
+      arm.rotation.z = 0;
       arm.rotation.x = airborne
         ? (vel.y > 0 ? -2.4 : -0.9 + Math.sin(t * 2 + phase) * 0.5)
         : Math.sin(t + phase) * (sprinting ? 0.95 : 0.7);
@@ -1250,6 +1355,40 @@ export class Game {
     }
     const trail = this.remoteAvatar.getObjectByName('sprint-trail');
     if (trail) trail.visible = sprinting;
+    // Item-use pose by kind: throw (banana/smoke) = right paw winds
+    // back then flings forward; activate (buffs) = both paws raised;
+    // shield = paws crossed in front. Icon pops above the head.
+    if (this.remoteItemUseTimer > 0) {
+      this.remoteItemUseTimer = Math.max(0, this.remoteItemUseTimer - dt);
+      const phase = 1 - this.remoteItemUseTimer / 0.55;
+      const arc = Math.sin(phase * Math.PI);
+      const kind = this.remoteItemUseKind;
+      const armR = this.remoteAvatar.getObjectByName('arm-r');
+      const armL = this.remoteAvatar.getObjectByName('arm-l');
+      if (kind === 'banana' || kind === 'smoke') {
+        if (armR) armR.rotation.x = phase < 0.4
+          ? -0.4 - (phase / 0.4) * 1.9 // wind back overhead
+          : -2.3 + ((phase - 0.4) / 0.6) * 2.6; // fling forward
+        if (armL) armL.rotation.x = arc * 0.6;
+      } else if (kind === 'shield') {
+        if (armR) { armR.rotation.x = -1.2 * arc; armR.rotation.z = -0.7 * arc; }
+        if (armL) { armL.rotation.x = -1.2 * arc; armL.rotation.z = 0.7 * arc; }
+      } else {
+        if (armR) armR.rotation.x = -2.6 * arc;
+        if (armL) armL.rotation.x = -2.6 * arc;
+      }
+      if (body) body.position.y += arc * 0.07;
+      if (this.remoteItemIcon) {
+        this.remoteItemIcon.visible = true;
+        const s = 0.55 + arc * 0.35;
+        this.remoteItemIcon.scale.set(s, s, 1);
+        this.remoteItemIcon.position.y = 2.05 + arc * 0.3;
+        (this.remoteItemIcon.material as THREE.SpriteMaterial).opacity =
+          Math.min(1, arc * 2.2);
+      }
+    } else if (this.remoteItemIcon) {
+      this.remoteItemIcon.visible = false;
+    }
     // Held weapon: bob with the body, raise to eye level when aiming,
     // muzzle flash flickers while the peer holds the trigger.
     // Reload: gun dips + cants (sin over the synced progress, so the
@@ -1424,6 +1563,667 @@ export class Game {
   }
 
   /** Online shove: knock the other racer sideways/back if close enough. */
+  // ---------- item battle ----------
+
+  private itemMsgId(): string {
+    const role = !this.net.connected ? 's' : this.net.isHost ? 'h' : 'g';
+    return `${role}-${++this.itemSeq}-${Date.now() % 100000}`;
+  }
+
+  /** Boxes on both routes: start island + every checkpoint island
+   *  (safe and pro checkpoints alike), alternating sides. */
+  private buildItemBoxes(): void {
+    this.itemBoxes = [];
+    const add = (id: string, pos: THREE.Vector3) => {
+      const mesh = buildItemBox();
+      mesh.position.copy(pos);
+      this.scene.add(mesh);
+      this.itemBoxes.push({ id, mesh, pos: pos.clone(), taken: false, respawn: 0 });
+    };
+    add('box-start', this.world.startPos.clone().add(new THREE.Vector3(2.8, 1.15, -2.5)));
+    this.world.checkpoints.forEach((cp, i) => {
+      const side = i % 2 === 0 ? 2.7 : -2.7;
+      add(`box-cp${i}`, cp.position.clone().add(new THREE.Vector3(side, 1.15, -1.2)));
+    });
+  }
+
+  private resetItems(): void {
+    this.heldItem = null;
+    this.itemCharge = 0;
+    this.itemGrantCd = 0;
+    this.peerGrantCd = 0;
+    this.peerHeldItem = null;
+    this.peerFx = { shield: 0, magnet: 0, clone: 0, smoke: 0, grapple: false };
+    this.shieldTimer = 0;
+    this.magnetTimer = 0;
+    this.cloneTimer = 0;
+    this.smokeTimer = 0;
+    this.grappleOverload = false;
+    this.pendingBoxId = null;
+    this.pendingGrant = false;
+    this.player.slipTimer = 0;
+    for (const b of this.bananas) this.scene.remove(b.mesh);
+    this.bananas = [];
+    for (const box of this.itemBoxes) {
+      box.taken = false;
+      box.respawn = 0;
+      box.mesh.visible = this.raceItems;
+    }
+    if (this.cloneAvatar) this.cloneAvatar.visible = false;
+    if (this.peerCloneAvatar) this.peerCloneAvatar.visible = false;
+    this.cloneTrail = [];
+    this.updateItemHUD();
+  }
+
+  private get canGainItem(): boolean {
+    return this.raceItems && !this.heldItem && !this.pendingGrant &&
+      this.itemGrantCd <= 0 && this.state === 'playing' && this.countdown <= 0;
+  }
+
+  /** Trailing the opponent? Course runs toward -z, so larger z = behind. */
+  private iAmBehind(): boolean {
+    return this.net.connected &&
+      this.player.position.z > this.remoteTarget.z + 6;
+  }
+  private guestIsBehind(): boolean {
+    return this.remoteTarget.z > this.player.position.z + 6;
+  }
+
+  private gainItem(item: ItemId, via: 'box' | 'charge'): void {
+    this.heldItem = item;
+    this.itemCharge = 0;
+    this.itemGrantCd = ITEM_GRANT_COOLDOWN;
+    this.pendingGrant = false;
+    this.pendingBoxId = null;
+    const def = ITEM_DEFS[item];
+    this.sound.itemGain();
+    this.ui.showToast(`${def.icon} 获得${def.name}！${def.desc}（G 释放）`);
+    this.effects.burst(this.player.position.clone().add(new THREE.Vector3(0, 1.6, 0)),
+      0xff8a3d, 18, 3.2, false, 2.5);
+    void via;
+    this.updateItemHUD();
+  }
+
+  /** Dual-channel gain. Guest asks the host (authoritative roll);
+   *  host / single-player rolls locally and broadcasts the grant. */
+  private requestGrant(via: 'box' | 'charge', boxId?: string): boolean {
+    if (!this.canGainItem) return false;
+    if (this.net.connected && !this.net.isHost) {
+      this.pendingGrant = true;
+      this.pendingGrantTimer = 3;
+      if (boxId) this.pendingBoxId = boxId;
+      this.net.send({ type: 'item', raceId: this.lastRaceId,
+        id: this.itemMsgId(), action: 'req', via, boxId, from: 'guest' });
+      return true;
+    }
+    const item = rollItem(this.net.connected, this.iAmBehind());
+    if (this.net.connected) {
+      this.net.send({ type: 'item', raceId: this.lastRaceId,
+        id: this.itemMsgId(), action: 'grant', item, via, boxId,
+        to: 'host', from: 'host' });
+    }
+    this.gainItem(item, via);
+    return true;
+  }
+
+  /** kiki channel: every 3 target hits charges one item. Charge only
+   *  builds while the slot is empty (shared hold cap = 1). */
+  private onItemChargeHit(): void {
+    if (!this.raceItems || this.heldItem || this.state !== 'playing') return;
+    this.itemCharge = Math.min(ITEM_CHARGE_HITS, this.itemCharge + 1);
+    if (this.itemCharge >= ITEM_CHARGE_HITS && this.itemGrantCd <= 0) {
+      this.requestGrant('charge');
+    }
+    this.updateItemHUD();
+  }
+
+  private useItem(): void {
+    if (this.state !== 'playing' || this.countdown > 0 || !this.raceItems) return;
+    if (!this.heldItem) {
+      this.ui.showToast('🎁 还没有道具：捡道具盒或打靶充能（3 靶）');
+      return;
+    }
+    const item = this.heldItem;
+    this.heldItem = null;
+    this.lastUsedItem = item;
+    this.itemUseCount += 1;
+    const throwing = item === 'banana' || item === 'smoke';
+    // First-person use animation: gun dips aside, paw raises/throws.
+    this.weapon.playItemUseAnim(throwing);
+    this.playPawAnim(item, throwing);
+    this.sound.itemUse();
+    const pos = this.player.position;
+    const behind = new THREE.Vector3(
+      pos.x + Math.sin(this.player.yaw) * 1.3, pos.y,
+      pos.z + Math.cos(this.player.yaw) * 1.3);
+    this.lastUseId = this.itemMsgId();
+    this.applyItemEffect(item, 'me', behind, `banana-${this.lastUseId}`);
+    if (this.net.connected) {
+      this.net.send({ type: 'item', raceId: this.lastRaceId,
+        id: this.lastUseId, action: 'use', item,
+        from: this.net.isHost ? 'host' : 'guest',
+        x: behind.x, y: behind.y, z: behind.z });
+    }
+    this.updateItemHUD();
+  }
+
+  private applyItemEffect(item: ItemId, who: 'me' | 'peer',
+                          pos?: THREE.Vector3, bananaId?: string): void {
+    const def = ITEM_DEFS[item];
+    if (who === 'peer') {
+      // Mirror timers drive the remote cat visuals (bubble/clone).
+      if (item === 'shield') this.peerFx.shield = 15;
+      if (item === 'magnet') this.peerFx.magnet = 6;
+      if (item === 'clone') this.peerFx.clone = 3;
+      if (item === 'grapple') this.peerFx.grapple = true;
+      if (item === 'smoke') {
+        this.smokeTimer = 2;
+        this.sound.smoke();
+        this.ui.showToast('💨 被烟雾弹糊脸了！');
+        return;
+      }
+      if (item === 'banana' && pos) {
+        this.placeBanana(bananaId ?? `banana-${this.itemMsgId()}`, pos, 'peer');
+        this.ui.showToast('🍌 对方放了香蕉皮，小心脚下！');
+        return;
+      }
+      this.ui.showToast(`${def.icon} 对方使用${def.name}`);
+      return;
+    }
+    switch (item) {
+      case 'boost':
+        this.player.boost(3);
+        this.sound.comboBoost();
+        this.ui.showToast('⚡ 加速鞋！冲！');
+        break;
+      case 'banana':
+        if (pos) this.placeBanana(bananaId ?? `banana-${this.itemMsgId()}`, pos, 'me');
+        this.ui.showToast('🍌 香蕉皮已放下');
+        break;
+      case 'shield':
+        this.shieldTimer = 15;
+        this.ui.showToast('🛡️ 护盾开启（挡一次推挤/香蕉）');
+        break;
+      case 'smoke':
+        this.ui.showToast('💨 烟雾弹！糊对方屏幕');
+        break;
+      case 'magnet':
+        this.magnetTimer = 6;
+        this.ui.showToast('🧲 磁铁！自动吸星星');
+        break;
+      case 'grapple':
+        this.grappleOverload = true;
+        this.ui.showToast('🪝 钩索超载！下次抓钩距离+50%');
+        break;
+      case 'clone':
+        this.cloneTimer = 3;
+        this.spawnClone();
+        this.ui.showToast('🐾 猫影分身！星星双倍');
+        break;
+    }
+    this.effects.burst(this.player.position.clone().add(new THREE.Vector3(0, 1.5, 0)),
+      0xf43f7f, 20, 3.6, false, 3);
+  }
+
+  private placeBanana(id: string, pos: THREE.Vector3, owner: 'me' | 'peer'): void {
+    if (this.bananas.some((b) => b.id === id)) return;
+    const mesh = buildBanana();
+    mesh.position.copy(pos);
+    this.scene.add(mesh);
+    this.bananas.push({ id, mesh, pos: pos.clone(), owner, age: 0 });
+  }
+
+  private removeBanana(id: string): void {
+    const i = this.bananas.findIndex((b) => b.id === id);
+    if (i < 0) return;
+    this.scene.remove(this.bananas[i].mesh);
+    this.bananas.splice(i, 1);
+  }
+
+  private spawnClone(): void {
+    if (!this.cloneAvatar) {
+      this.cloneAvatar = buildCharacter(this.net.myCharacter as CharacterId);
+      makeGhost(this.cloneAvatar);
+      this.scene.add(this.cloneAvatar);
+    }
+    this.cloneAvatar.visible = true;
+    this.cloneTrail = [];
+  }
+
+  private collectStar(star: { mesh: THREE.Object3D; taken: boolean }): void {
+    star.taken = true;
+    star.mesh.visible = false;
+    const doubled = this.cloneTimer > 0;
+    this.starsCollected += doubled ? 2 : 1;
+    this.sound.star();
+    this.effects.burst(star.mesh.position.clone(), 0xfacc15, 20, 3.4, false, 2.5);
+    this.addScore(doubled ? 100 : 50, doubled ? '🐾 分身双倍星星' : '⭐ 星星');
+    this.ui.showToast(`⭐ 星星 ${this.starsCollected}/${this.world.stars.length}`);
+  }
+
+  private itemSnapshot(): ItemSnapshot {
+    const snap: ItemSnapshot = {
+      held: this.heldItem,
+      charge: this.itemCharge,
+      fx: {
+        shield: Math.max(0, this.shieldTimer),
+        magnet: Math.max(0, this.magnetTimer),
+        clone: Math.max(0, this.cloneTimer),
+        smoke: Math.max(0, this.smokeTimer),
+        grapple: this.grappleOverload,
+      },
+    };
+    if (this.net.isHost) {
+      snap.boxes = this.itemBoxes.filter((b) => b.taken).map((b) => b.id);
+      snap.bananas = this.bananas.map((b) => ({
+        id: b.id, x: b.pos.x, y: b.pos.y, z: b.pos.z,
+        owner: b.owner === 'me' ? 'host' as const : 'guest' as const,
+      }));
+    }
+    return snap;
+  }
+
+  private reconcileItemSnapshot(snap: ItemSnapshot): void {
+    this.peerHeldItem = (snap.held as ItemId) ?? null;
+    this.peerFx = { ...snap.fx };
+    if (this.net.isHost) return; // boxes/bananas are mine to decide
+    if (snap.boxes) {
+      for (const box of this.itemBoxes) {
+        if (box.id === this.pendingBoxId) continue;
+        box.taken = snap.boxes.includes(box.id);
+        box.mesh.visible = this.raceItems && !box.taken;
+      }
+    }
+    if (snap.bananas) {
+      const ids = new Set(snap.bananas.map((b) => b.id));
+      for (const b of snap.bananas) {
+        if (!this.bananas.some((x) => x.id === b.id)) {
+          this.placeBanana(b.id, new THREE.Vector3(b.x, b.y, b.z),
+            b.owner === 'host' ? 'peer' : 'me');
+        }
+      }
+      // Drop peels the host no longer lists (stepped/expired), with a
+      // grace period for my just-placed peel the host hasn't seen yet.
+      for (const b of [...this.bananas]) {
+        if (!ids.has(b.id) && b.age > 2.5) this.removeBanana(b.id);
+      }
+    }
+  }
+
+  private handleItemMessage(msg: Extract<import('./Net').NetMessage, { type: 'item' }>): void {
+    if (this.seenItemMsgs.has(msg.id)) return; // dual transport dedup
+    this.seenItemMsgs.add(msg.id);
+    if (this.seenItemMsgs.size > 400) this.seenItemMsgs.clear();
+    const item = msg.item as ItemId | undefined;
+    switch (msg.action) {
+      case 'req': {
+        // Host authoritative grant for the guest.
+        if (!this.net.isHost) return;
+        const deny = () => this.net.send({ type: 'item',
+          raceId: this.lastRaceId, id: this.itemMsgId(), action: 'deny',
+          via: msg.via, boxId: msg.boxId, from: 'host' });
+        if (!this.raceItems || this.peerHeldItem || this.peerGrantCd > 0) {
+          deny(); return;
+        }
+        if (msg.via === 'box') {
+          const box = this.itemBoxes.find((b) => b.id === msg.boxId);
+          if (!box || box.taken) { deny(); return; }
+          box.taken = true;
+          box.respawn = ITEM_BOX_RESPAWN;
+          box.mesh.visible = false;
+        }
+        const rolled = rollItem(true, this.guestIsBehind());
+        this.peerHeldItem = rolled;
+        this.peerGrantCd = ITEM_GRANT_COOLDOWN;
+        this.net.send({ type: 'item', raceId: this.lastRaceId,
+          id: this.itemMsgId(), action: 'grant', item: rolled,
+          via: msg.via, boxId: msg.boxId, to: 'guest', from: 'host' });
+        this.ui.showToast(`🎁 对方获得${ITEM_DEFS[rolled].icon}${ITEM_DEFS[rolled].name}`);
+        break;
+      }
+      case 'grant': {
+        if (!item || !(item in ITEM_DEFS)) return;
+        if (msg.boxId) {
+          const box = this.itemBoxes.find((b) => b.id === msg.boxId);
+          if (box) { box.taken = true; box.mesh.visible = false; }
+        }
+        if (msg.to === 'guest' && !this.net.isHost) {
+          this.gainItem(item, msg.via ?? 'box');
+        } else if (msg.to === 'host' && !this.net.isHost) {
+          this.peerHeldItem = item;
+          this.ui.showToast(`🎁 对方获得${ITEM_DEFS[item].icon}${ITEM_DEFS[item].name}`);
+        }
+        break;
+      }
+      case 'deny': {
+        if (this.net.isHost) return;
+        this.pendingGrant = false;
+        if (msg.boxId && msg.boxId === this.pendingBoxId) {
+          const box = this.itemBoxes.find((b) => b.id === msg.boxId);
+          if (box) { box.taken = false; box.mesh.visible = this.raceItems; }
+          this.pendingBoxId = null;
+          this.ui.showToast('🎁 道具盒被抢先了');
+        }
+        break;
+      }
+      case 'use': {
+        if (!item || !(item in ITEM_DEFS)) return;
+        if (msg.from === 'guest' && this.net.isHost) {
+          // Validate against tracked held item; reject forged uses.
+          if (this.peerHeldItem !== item) return;
+          this.peerHeldItem = null;
+          this.applyItemEffect(item, 'peer',
+            new THREE.Vector3(msg.x ?? 0, msg.y ?? 0, msg.z ?? 0),
+            `banana-${msg.id}`);
+          // Confirm back to the guest (same id: guest dedups by
+          // lastUseId, effect already applied locally there).
+          this.net.send({ type: 'item', raceId: this.lastRaceId,
+            id: msg.id, action: 'use', item, from: 'host',
+            x: msg.x, y: msg.y, z: msg.z });
+        } else if (msg.from === 'host' && !this.net.isHost) {
+          if (msg.id === this.lastUseId) return; // my confirmed use
+          this.peerHeldItem = null;
+          this.applyItemEffect(item, 'peer',
+            new THREE.Vector3(msg.x ?? 0, msg.y ?? 0, msg.z ?? 0),
+            `banana-${msg.id}`);
+        }
+        break;
+      }
+      case 'hit': {
+        // Peer's banana outcome: remove my peel, report result.
+        const mine = this.bananas.find((b) => b.owner === 'me');
+        if (mine) this.removeBanana(mine.id);
+        if (msg.result === 'shield') {
+          this.ui.showToast('🛡️ 对方护盾挡住了香蕉皮');
+        } else {
+          this.ui.showToast('🍌 对方踩中香蕉皮打滑了！');
+        }
+        break;
+      }
+      case 'blocked':
+        this.ui.showToast('🛡️ 对方护盾挡住了推挤');
+        break;
+      case 'box': {
+        if (this.net.isHost || !msg.boxId) return;
+        const box = this.itemBoxes.find((b) => b.id === msg.boxId);
+        if (box) { box.taken = false; box.mesh.visible = this.raceItems; }
+        break;
+      }
+    }
+  }
+
+  /** First-person cat paw holding the item icon: raises to activate,
+   *  winds back and flings to throw (banana/smoke). */
+  private playPawAnim(item: ItemId, throwing: boolean): void {
+    if (!this.pawGroup) {
+      this.pawGroup = new THREE.Group();
+      const fur = new THREE.MeshStandardMaterial({
+        color: this.net.myCharacter === 'kiki' ? 0xf5f0e8 : 0xf2a65a,
+        roughness: 0.8,
+      });
+      const paw = new THREE.Mesh(new THREE.SphereGeometry(0.075, 14, 12), fur);
+      paw.scale.set(1, 0.82, 1.25);
+      this.pawGroup.add(paw);
+      for (let i = -1; i <= 1; i++) {
+        const toe = new THREE.Mesh(new THREE.SphereGeometry(0.028, 10, 8),
+          new THREE.MeshStandardMaterial({ color: 0xf9a8c9, roughness: 0.6 }));
+        toe.position.set(i * 0.045, 0.045, -0.075);
+        this.pawGroup.add(toe);
+      }
+      this.camera.add(this.pawGroup);
+    }
+    if (this.pawItemSprite) this.pawGroup.remove(this.pawItemSprite);
+    this.pawItemSprite = emojiSprite(ITEM_DEFS[item].icon, 0.17);
+    this.pawItemSprite.position.set(0, 0.13, -0.05);
+    this.pawGroup.add(this.pawItemSprite);
+    this.pawGroup.visible = true;
+    this.pawAnimTimer = 0.55;
+    this.pawThrow = throwing;
+  }
+
+  private showRemoteItemIcon(kind: ItemId | null): void {
+    if (!kind || !this.remoteAvatar) return;
+    if (this.remoteItemIcon) this.remoteAvatar.remove(this.remoteItemIcon);
+    this.remoteItemIcon = emojiSprite(ITEM_DEFS[kind].icon, 0.7);
+    this.remoteItemIcon.position.y = 2.1;
+    this.remoteAvatar.add(this.remoteItemIcon);
+  }
+
+  private updateItems(dt: number): void {
+    this.itemAnimTime += dt;
+    // Boxes spin/bob even in the menu so the course looks alive.
+    for (const box of this.itemBoxes) {
+      box.mesh.visible = this.raceItems && !box.taken;
+      if (!box.mesh.visible) continue;
+      box.mesh.rotation.y += dt * 1.7;
+      box.mesh.position.y = box.pos.y +
+        Math.sin(this.itemAnimTime * 2.4 + box.pos.x) * 0.14;
+    }
+    if (this.state !== 'playing' || this.countdown > 0) {
+      this.updateItemHUD();
+      return;
+    }
+    if (this.itemGrantCd > 0) this.itemGrantCd -= dt;
+    if (this.peerGrantCd > 0) this.peerGrantCd -= dt;
+    // Guest grant request timeout (old-version host never answers):
+    // free the slot and restore the optimistic box instead of wedging.
+    if (this.pendingGrant) {
+      this.pendingGrantTimer -= dt;
+      if (this.pendingGrantTimer <= 0) {
+        this.pendingGrant = false;
+        if (this.pendingBoxId) {
+          const box = this.itemBoxes.find((b) => b.id === this.pendingBoxId);
+          if (box) { box.taken = false; box.mesh.visible = this.raceItems; }
+          this.pendingBoxId = null;
+        }
+      }
+    }
+    if (this.shieldTimer > 0) this.shieldTimer -= dt;
+    if (this.magnetTimer > 0) this.magnetTimer -= dt;
+    if (this.smokeTimer > 0) this.smokeTimer -= dt;
+    for (const k of ['shield', 'magnet', 'clone', 'smoke'] as const) {
+      if (this.peerFx[k] > 0) this.peerFx[k] -= dt;
+    }
+    // Full charge waiting out the grant cooldown.
+    if (this.itemCharge >= ITEM_CHARGE_HITS && this.canGainItem) {
+      this.requestGrant('charge');
+    }
+    // Box pickup (崽崽 channel) + host-side respawn.
+    const pos = this.player.position;
+    for (const box of this.itemBoxes) {
+      if (box.taken) {
+        if ((!this.net.connected || this.net.isHost) && box.respawn > 0) {
+          box.respawn -= dt;
+          if (box.respawn <= 0) {
+            box.taken = false;
+            box.mesh.visible = this.raceItems;
+            if (this.net.connected) {
+              this.net.send({ type: 'item', raceId: this.lastRaceId,
+                id: this.itemMsgId(), action: 'box', boxId: box.id,
+                from: 'host' });
+            }
+          }
+        }
+        continue;
+      }
+      if (this.canGainItem &&
+          Math.hypot(pos.x - box.pos.x, pos.z - box.pos.z) < 1.45 &&
+          Math.abs(pos.y + 1 - box.pos.y) < 2.1) {
+        if (this.net.connected && !this.net.isHost) {
+          // Optimistic hide; host grant/deny settles it.
+          box.taken = true;
+          box.mesh.visible = false;
+          this.requestGrant('box', box.id);
+        } else {
+          box.taken = true;
+          box.respawn = ITEM_BOX_RESPAWN;
+          box.mesh.visible = false;
+          this.requestGrant('box', box.id);
+        }
+      }
+    }
+    // Magnet: pull in nearby stars.
+    if (this.magnetTimer > 0) {
+      for (const star of this.world.stars) {
+        if (star.taken) continue;
+        const m = star.mesh.position;
+        if (Math.hypot(pos.x - m.x, pos.z - m.z) < 6.5 &&
+            Math.abs(pos.y + 1 - m.y) < 3.2) {
+          this.collectStar(star);
+        }
+      }
+    }
+    // Clone trail-follow (0.35s behind, offset to the side).
+    if (this.cloneTimer > 0) {
+      this.cloneTimer -= dt;
+      this.cloneTrail.push({ t: this.itemAnimTime, x: pos.x, y: pos.y,
+        z: pos.z, yaw: this.player.yaw });
+      while (this.cloneTrail.length > 2 &&
+             this.cloneTrail[0].t < this.itemAnimTime - 0.35) {
+        this.cloneTrail.shift();
+      }
+      const s = this.cloneTrail[0];
+      if (this.cloneAvatar && s) {
+        this.cloneAvatar.visible = true;
+        const rx = Math.cos(s.yaw) * 1.35;
+        const rz = -Math.sin(s.yaw) * 1.35;
+        this.cloneAvatar.position.set(s.x + rx,
+          s.y + Math.abs(Math.sin(this.itemAnimTime * 9)) * 0.08, s.z + rz);
+        this.cloneAvatar.rotation.y = s.yaw;
+      }
+      if (this.cloneTimer <= 0 && this.cloneAvatar) {
+        this.cloneAvatar.visible = false;
+      }
+    }
+    // Peer clone beside the remote cat.
+    if (this.peerFx.clone > 0 && this.remoteAvatar) {
+      if (!this.peerCloneAvatar) {
+        this.peerCloneAvatar = buildCharacter(this.net.peerCharacter as CharacterId);
+        makeGhost(this.peerCloneAvatar);
+        this.scene.add(this.peerCloneAvatar);
+      }
+      this.peerCloneAvatar.visible = this.net.connected;
+      const rp = this.remoteAvatar.position;
+      this.peerCloneAvatar.position.set(
+        rp.x + Math.cos(this.remoteYaw) * 1.35, rp.y,
+        rp.z - Math.sin(this.remoteYaw) * 1.35);
+      this.peerCloneAvatar.rotation.y = this.remoteYaw;
+    } else if (this.peerCloneAvatar) {
+      this.peerCloneAvatar.visible = false;
+    }
+    // Shield bubble on the remote cat.
+    const bubble = this.remoteAvatar?.getObjectByName('shield-bubble');
+    if (bubble) bubble.visible = this.peerFx.shield > 0 && this.net.connected;
+    // Banana peels: age/expire + step detection (victim-authoritative
+    // for own slip, reported to the owner with an idempotent hit).
+    for (const b of [...this.bananas]) {
+      b.age += dt;
+      b.mesh.rotation.y += dt * 0.8;
+      if (b.age > 25) { this.removeBanana(b.id); continue; }
+      if (b.owner === 'peer' && b.age > 0.4 &&
+          Math.hypot(pos.x - b.pos.x, pos.z - b.pos.z) < 0.95 &&
+          Math.abs(pos.y - b.pos.y) < 1.7) {
+        this.removeBanana(b.id);
+        let result: 'slip' | 'shield' = 'slip';
+        if (this.shieldTimer > 0) {
+          this.shieldTimer = 0;
+          result = 'shield';
+          this.sound.shieldBreak();
+          this.ui.showToast('🛡️ 护盾挡住了香蕉皮！');
+        } else {
+          this.player.slipTimer = 1.0;
+          this.player.addShake(0.3);
+          this.sound.slip();
+          this.ui.showToast('🍌 踩中香蕉皮，打滑了！');
+        }
+        if (this.net.connected) {
+          this.net.send({ type: 'item', raceId: this.lastRaceId,
+            id: `${b.id}-hit`, action: 'hit', item: 'banana', result,
+            from: this.net.isHost ? 'host' : 'guest' });
+        }
+      }
+    }
+    // Slip spin.
+    if (this.player.slipTimer > 0) {
+      this.player.yaw += dt * 6.5 * Math.min(1, this.player.slipTimer * 2);
+    }
+    // Smoke / shield screen overlays.
+    const smokeEl = document.getElementById('smoke-overlay');
+    if (smokeEl) {
+      smokeEl.style.opacity = this.smokeTimer > 0
+        ? String(Math.min(0.92, (this.smokeTimer / 2) * 1.5)) : '0';
+    }
+    const shieldEl = document.getElementById('shield-vignette');
+    if (shieldEl) {
+      shieldEl.style.opacity = this.shieldTimer > 0
+        ? String(this.shieldTimer < 3
+          ? 0.4 + 0.4 * Math.abs(Math.sin(this.itemAnimTime * 6)) : 0.85)
+        : '0';
+    }
+    // First-person paw animation.
+    if (this.pawGroup && this.pawAnimTimer > 0) {
+      this.pawAnimTimer = Math.max(0, this.pawAnimTimer - dt);
+      const phase = 1 - this.pawAnimTimer / 0.55;
+      const arc = Math.sin(phase * Math.PI);
+      if (this.pawThrow) {
+        // Wind back low, fling up-forward, icon flies off.
+        const wind = phase < 0.4 ? phase / 0.4 : 1 - (phase - 0.4) / 0.6;
+        this.pawGroup.position.set(0.3 - arc * 0.12,
+          -0.34 + arc * 0.3 - wind * 0.05, -0.55 - arc * 0.22);
+        this.pawGroup.rotation.x = -arc * 1.1;
+        if (this.pawItemSprite) {
+          const fly = Math.max(0, (phase - 0.45) / 0.55);
+          this.pawItemSprite.position.set(0, 0.13 + fly * 0.5, -0.05 - fly * 1.4);
+          (this.pawItemSprite.material as THREE.SpriteMaterial).opacity = 1 - fly;
+        }
+      } else {
+        // Raise the item up like activating it, gentle glow bob.
+        this.pawGroup.position.set(0.28 - arc * 0.16,
+          -0.36 + arc * 0.34, -0.55 - arc * 0.08);
+        this.pawGroup.rotation.x = -arc * 0.45;
+        if (this.pawItemSprite) {
+          const s = 0.17 + arc * 0.09;
+          this.pawItemSprite.scale.set(s, s, 1);
+          this.pawItemSprite.position.set(0, 0.13 + arc * 0.06, -0.05);
+          (this.pawItemSprite.material as THREE.SpriteMaterial).opacity = 1;
+        }
+      }
+      if (this.pawAnimTimer <= 0) this.pawGroup.visible = false;
+    }
+    this.updateItemHUD();
+  }
+
+  private updateItemHUD(): void {
+    const hud = document.getElementById('item-hud');
+    if (!hud) return;
+    hud.classList.toggle('hidden', !this.raceItems);
+    const icon = document.getElementById('item-icon');
+    const name = document.getElementById('item-name');
+    const sub = document.getElementById('item-sub');
+    const ring = document.getElementById('item-ring');
+    const def = this.heldItem ? ITEM_DEFS[this.heldItem] : null;
+    if (icon) icon.textContent = def ? def.icon : '🎁';
+    if (name) name.textContent = def ? def.name : '道具';
+    if (sub) {
+      sub.textContent = def ? `${def.desc} · G 释放`
+        : this.itemGrantCd > 0 && this.itemCharge >= ITEM_CHARGE_HITS
+          ? `充能完成 · 冷却 ${Math.ceil(this.itemGrantCd)}s`
+          : '打靶充能 · 捡道具盒';
+    }
+    if (ring) {
+      const pct = def ? 100 : (this.itemCharge / ITEM_CHARGE_HITS) * 100;
+      ring.style.setProperty('--charge', `${pct}%`);
+    }
+    hud.classList.toggle('ready', !!def);
+    const pips = document.querySelectorAll('#item-pips i');
+    pips.forEach((pip, i) => {
+      pip.classList.toggle('on', def ? true : i < this.itemCharge);
+    });
+    const btnIcon = document.getElementById('btn-item-icon');
+    if (btnIcon) btnIcon.textContent = def ? def.icon : '🎁';
+    document.getElementById('btn-item')?.classList.toggle('ready', !!def);
+  }
+
   private tryPush(): void {
     if (!this.net.connected || this.countdown > 0) return;
     if (this.pushCooldown > 0) return;
@@ -1528,6 +2328,12 @@ export class Game {
       this.world.addDailyStars(spots);
     }
     this.targets = new TargetManager(this.scene, level);
+    // Item meshes lived in the old scene (disposed below).
+    this.cloneAvatar = null;
+    this.peerCloneAvatar = null;
+    this.bananas = [];
+    if (!this.net.connected || this.net.isHost) this.raceItems = this.itemsEnabled;
+    this.buildItemBoxes();
     this.weapon.setScene(this.scene);
     this.effects.setScene(this.scene);
     this.renderPass.scene = this.scene;
@@ -1538,7 +2344,8 @@ export class Game {
     if (this.daily) this.ghostData = null;
     else this.loadGhost(level);
     if (this.net.connected && this.net.isHost) {
-      this.net.send({ type: 'level', level, daily: this.daily?.date });
+      this.net.send({ type: 'level', level, daily: this.daily?.date,
+        items: this.itemsEnabled });
     }
     document.querySelectorAll('.level-btn').forEach((btn) => {
       btn.classList.toggle('active', Number((btn as HTMLElement).dataset.level) === level);
@@ -1563,10 +2370,11 @@ export class Game {
     this.camera.getWorldDirection(forward);
     let best: THREE.Vector3 | null = null;
     let bestScore = -1;
+    const maxDist = this.grappleOverload ? 48 : 32; // 钩索超载 +50%
     for (const anchor of this.world.grappleAnchors) {
       const to = new THREE.Vector3().subVectors(anchor, pos);
       const dist = to.length();
-      if (dist > 32 || dist < 2) continue;
+      if (dist > maxDist || dist < 2) continue;
       const score = to.normalize().dot(forward);
       if (score > 0.7 && score > bestScore) {
         bestScore = score;
@@ -1579,10 +2387,12 @@ export class Game {
   private tryGrapple(): void {
     const best = this.findGrappleAnchor();
     if (best) {
-      this.player.startGrapple(best);
+      const overloaded = this.grappleOverload;
+      this.grappleOverload = false;
+      this.player.startGrapple(best, overloaded ? 25 : 17);
       this.sound.grapple();
       this.effects.burst(best, 0xfacc15, 12, 2.6, false, 2);
-      this.ui.showToast('🪝 抓钩！');
+      this.ui.showToast(overloaded ? '🪝 钩索超载！' : '🪝 抓钩！');
       // Visible rope while grappling.
       this.clearGrappleLine();
       const geo = new THREE.BufferGeometry().setFromPoints([
@@ -1647,6 +2457,7 @@ export class Game {
     this.recordSamples = [];
     this.recordTimer = 0;
     this.routePro = false;
+    this.resetItems();
     this.setAiming(false);
     this.world.reset();
     this.targets.reset();
@@ -1879,6 +2690,7 @@ export class Game {
         const outcome = this.targets.handleHit(detail.mesh);
         if (!outcome.destroyed) continue;
         this.combo += 1;
+        this.onItemChargeHit();
         this.comboTimer = 4;
         this.sound.hit(detail.weak);
         this.sound.targetBreak();
@@ -1988,6 +2800,7 @@ export class Game {
 
     this.updateRemoteAvatar(dt);
     this.updateGhost(dt);
+    this.updateItems(dt);
     // Ghost recording: 10Hz samples of the run clock + pose + weapon.
     // Single player only; fall penalties jump the clock and the ghost
     // timeline jumps with it, staying in sync with the recorded run.
@@ -2117,6 +2930,10 @@ export class Game {
           reload: this.weapon.isReloading ? this.weapon.reloadProgress : -1,
           swing: this.weapon.swingCount, swingT: this.weapon.swingProgress,
           daily: this.daily?.date,
+          item: this.raceItems ? this.itemSnapshot() : undefined,
+          itemUse: this.itemUseCount,
+          itemUseT: this.weapon.itemUseProgress,
+          itemUseKind: this.lastUsedItem ?? undefined,
         });
       }
     }
@@ -2283,13 +3100,7 @@ export class Game {
       const m = star.mesh.position;
       if (Math.hypot(pos.x - m.x, pos.z - m.z) < 1.25 &&
           Math.abs(pos.y + 1.0 - m.y) < 1.7) {
-        star.taken = true;
-        star.mesh.visible = false;
-        this.starsCollected += 1;
-        this.sound.star();
-        this.effects.burst(m.clone(), 0xfacc15, 20, 3.4, false, 2.5);
-        this.addScore(50, '⭐ 星星');
-        this.ui.showToast(`⭐ 星星 ${this.starsCollected}/${this.world.stars.length}`);
+        this.collectStar(star);
       }
     }
 

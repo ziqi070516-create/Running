@@ -19,6 +19,8 @@
       <div id="fade-overlay"></div>
       <div id="speed-lines" aria-hidden="true"></div>
       <div id="scope-overlay" aria-hidden="true"></div>
+      <div id="smoke-overlay" aria-hidden="true"></div>
+      <div id="shield-vignette" aria-hidden="true"></div>
       <div id="rotate-hint">📱 横屏游玩体验更好</div>
 
       <!-- HUD -->
@@ -72,6 +74,16 @@
           </div>
           <div class="ammo-sub"><span id="weapon-name">🔫 步枪</span> · 1-5/Q/滚轮切枪</div>
         </div>
+
+        <!-- Item battle slot: held item + charge pips -->
+        <div id="item-hud" class="hud-card" aria-hidden="true">
+          <div id="item-ring"><span id="item-icon">🎁</span></div>
+          <div class="item-meta">
+            <div id="item-name">道具</div>
+            <div id="item-sub">打靶充能 · 捡道具盒</div>
+            <div id="item-pips"><i></i><i></i><i></i></div>
+          </div>
+        </div>
       </div>
 
       <!-- Touch Controls for iPad / Tablet / Mobile -->
@@ -87,6 +99,7 @@
         </div>
 
         <div id="touch-actions">
+          <button id="btn-item" class="touch-btn action" type="button"><span class="btn-icon" id="btn-item-icon">🎁</span><span class="btn-label">道具</span></button>
           <button id="btn-push" class="touch-btn action" type="button"><span class="btn-icon">🫸</span><span class="btn-label">推挤</span></button>
           <button id="btn-aim" class="touch-btn action" type="button"><span class="btn-icon">🔭</span><span class="btn-label">机瞄</span></button>
           <button id="btn-grapple" class="touch-btn action" type="button"><span class="btn-icon">🪝</span><span class="btn-label">抓钩</span></button>
@@ -189,6 +202,8 @@
               </select></label>
             <label class="setting-row"><span>幽灵竞速（最佳成绩回放）</span>
               <select id="setting-ghost"><option value="on">开</option><option value="off">关</option></select></label>
+            <label class="setting-row"><span>道具战（G 释放，联机以房主为准）</span>
+              <select id="setting-items"><option value="on">开</option><option value="off">关（纯竞速）</option></select></label>
             <label class="setting-row"><span>音效</span>
               <select id="setting-sound"><option value="on">开</option><option value="off">关</option></select></label>
           </div>
@@ -229,6 +244,7 @@
             <div><kbd>1-5</kbd>/<kbd>Q</kbd> 切换武器</div>
             <div><kbd>E</kbd> 抓钩（瞄准金色锚点）</div>
             <div><kbd>V</kbd> / 推挤键 联机推挤对手</div>
+            <div><kbd>G</kbd> / 道具键 释放道具（捡盒/打靶充能）</div>
             <div><kbd>右键</kbd> 瞄准 / 狙击开镜（点一下开关）</div>
             <div><kbd>Esc</kbd> 暂停</div>
           </div>

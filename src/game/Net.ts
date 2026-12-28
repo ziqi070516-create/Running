@@ -8,12 +8,29 @@ export type NetMessage =
   // reload: 0..1 reload progress, -1/absent = not reloading.
   // swing: monotonic knife-swing counter; receivers animate on increase.
   // swingT: 0..1 swing phase so the peer aligns mid-slash despite latency.
-  | { type: 'state'; x: number; y: number; z: number; yaw: number; level: number; elapsed: number; raceId?: number; countdown?: number; events?: string[]; weapon?: string; aim?: boolean; fire?: boolean; reload?: number; swing?: number; swingT?: number; daily?: string }
+  | { type: 'state'; x: number; y: number; z: number; yaw: number; level: number; elapsed: number; raceId?: number; countdown?: number; events?: string[]; weapon?: string; aim?: boolean; fire?: boolean; reload?: number; swing?: number; swingT?: number; daily?: string; item?: ItemSnapshot;
+      // Item-use animation: monotonic counter + 0..1 phase + kind, so
+      // the peer cat plays the throw/activate pose aligned to sender.
+      itemUse?: number; itemUseT?: number; itemUseKind?: string }
   // daily: host's daily-challenge date key; guest recomputes the same
   // seeded variant locally. Absent = normal race (older builds too).
-  | { type: 'start'; level: number; raceId?: number; msUntilStart?: number; daily?: string }
+  // items: host's item-battle setting governs the race.
+  | { type: 'start'; level: number; raceId?: number; msUntilStart?: number; daily?: string; items?: boolean }
+  // Item battle, host-authoritative: guest sends 'req' (box pickup /
+  // charge full) and 'use'; host rolls grants, confirms uses and
+  // rebroadcasts. Every message carries a unique id, receivers dedup
+  // (MQTT + PeerJS dual transport delivers twice). 'hit' = banana
+  // stepped on (slip/shield), 'blocked' = shield ate a push.
+  // The host state.item snapshot (held/fx/boxes/bananas) reconciles
+  // reconnects and late joiners.
+  | { type: 'item'; raceId: number; id: string;
+      action: 'req' | 'grant' | 'deny' | 'use' | 'hit' | 'blocked' | 'box';
+      item?: string; via?: 'box' | 'charge'; boxId?: string;
+      to?: 'host' | 'guest'; from?: 'host' | 'guest';
+      x?: number; y?: number; z?: number;
+      result?: 'slip' | 'shield' }
   | { type: 'finish'; time: number; msUntilEnd?: number }
-  | { type: 'level'; level: number; daily?: string }
+  | { type: 'level'; level: number; daily?: string; items?: boolean }
   | { type: 'push'; dx: number; dz: number; power: number }
   // Target-event sync: guest sends as a request, host applies and
   // rebroadcasts as the authoritative confirmation. Idempotent by
@@ -21,6 +38,17 @@ export type NetMessage =
   // and reconnects.
   | { type: 'event'; raceId: number; eventId: string }
   | { type: 'bye' };
+
+/** Item-battle snapshot riding the state packet. fx = remaining
+ *  seconds per active effect; boxes/bananas are host-authoritative
+ *  (taken box ids / live banana peels) for reconnect reconcile. */
+export interface ItemSnapshot {
+  held: string | null;
+  charge: number;
+  fx: { shield: number; magnet: number; clone: number; smoke: number; grapple: boolean };
+  boxes?: string[];
+  bananas?: Array<{ id: string; x: number; y: number; z: number; owner: 'host' | 'guest' }>;
+}
 
 export type NetStatus = 'idle' | 'waiting' | 'connecting' | 'connected' | 'error';
 

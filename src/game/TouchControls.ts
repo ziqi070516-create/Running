@@ -8,6 +8,7 @@ export interface TouchCallbacks {
   onSwitch: () => void;
   onGrapple: () => void;
   onPush: () => void;
+  onItem: () => void;
   /** Toggle ADS/scope; returns the new aiming state for button styling. */
   onAimToggle: () => boolean;
 }
@@ -31,6 +32,7 @@ export class TouchControls {
   private readonly btnGrapple = document.getElementById('btn-grapple') as HTMLButtonElement;
   private readonly btnPush = document.getElementById('btn-push') as HTMLButtonElement;
   private readonly btnAim = document.getElementById('btn-aim') as HTMLButtonElement;
+  private readonly btnItem = document.getElementById('btn-item') as HTMLButtonElement | null;
 
   private readonly callbacks: TouchCallbacks;
   private readonly maxRadius = 42;
@@ -257,6 +259,14 @@ export class TouchControls {
       e.preventDefault();
       this.setAimActive(this.callbacks.onAimToggle());
     }, { passive: false });
+    this.btnItem?.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      this.callbacks.onItem();
+    }, { passive: false });
+    this.btnItem?.addEventListener('click', (e) => {
+      e.preventDefault();
+      this.callbacks.onItem();
+    });
   }
 
   private updateJoystick(clientX: number, clientY: number): void {

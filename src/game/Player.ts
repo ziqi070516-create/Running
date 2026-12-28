@@ -52,6 +52,9 @@ export class Player {
   public dailySpeedFactor = 1;
   /** Firing non-pistol guns briefly drops sprint to walk speed. */
   public sprintSlowTimer = 0;
+  /** Item battle: banana slip briefly cuts move speed. */
+  public slipTimer = 0;
+  private grapplePullSpeed = 17;
   private windVelocity = new THREE.Vector3();
   private pushVelocity = new THREE.Vector3();
   private shakeTimer = 0;
@@ -178,9 +181,10 @@ export class Player {
     this.windVelocity.multiplyScalar(Math.max(0, 1 - dt * 1.6));
   }
 
-  public startGrapple(target: THREE.Vector3): void {
+  public startGrapple(target: THREE.Vector3, pullSpeed = 17): void {
     this.grappleTarget = target.clone();
     this.grappleTimer = 1.8;
+    this.grapplePullSpeed = pullSpeed;
     this.isGrounded = false;
   }
 
@@ -253,10 +257,11 @@ export class Player {
     const weaponMult = isSprinting && this.sprintSlowTimer <= 0
       ? this.sprintMultiplier : this.speedMultiplier;
     // Combo boost and knife speed take the max, never multiply (spec).
+    if (this.slipTimer > 0) this.slipTimer = Math.max(0, this.slipTimer - dt);
     const speed = (isSprinting && this.sprintSlowTimer <= 0
       ? this.sprintSpeed : this.walkSpeed) *
       (this.boostTimer > 0 ? Math.max(1.65, weaponMult) : weaponMult) *
-      this.dailySpeedFactor;
+      this.dailySpeedFactor * (this.slipTimer > 0 ? 0.22 : 1);
 
     if (this.onIce && this.isGrounded) {
       // Slippery: velocity eases toward input, momentum carries you.
@@ -299,7 +304,7 @@ export class Player {
         this.grappleTarget = null;
         this.velocity.y = Math.max(this.velocity.y, 4.5);
       } else {
-        to.normalize().multiplyScalar(17);
+        to.normalize().multiplyScalar(this.grapplePullSpeed);
         this.velocity.x = to.x;
         this.velocity.z = to.z;
         this.velocity.y = to.y;

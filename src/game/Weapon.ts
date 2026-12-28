@@ -71,6 +71,18 @@ export class Weapon {
   private reloadTimer = 0;
   private swingTimer = 0;
   private switchTimer = 0;
+  /** Item-use animation: gun dips aside while the paw throws/activates. */
+  private itemUseTimer = 0;
+  private itemUseThrow = false;
+
+  public playItemUseAnim(throwing: boolean): void {
+    this.itemUseTimer = 0.55;
+    this.itemUseThrow = throwing;
+  }
+  /** 0..1 phase of the item-use animation, -1 when idle (net sync). */
+  public get itemUseProgress(): number {
+    return this.itemUseTimer > 0 ? 1 - this.itemUseTimer / 0.55 : -1;
+  }
 
   private scene: THREE.Scene;
   private readonly impacts: Array<{ mesh: THREE.Mesh; life: number }> = [];
@@ -362,6 +374,15 @@ export class Weapon {
       this.switchTimer = Math.max(0, this.switchTimer - dt);
       switchDrop = Math.sin((this.switchTimer / 0.22) * Math.PI) * 0.16;
     }
+    // Item use: gun lowers + cants aside (throw) or lifts (activate).
+    let itemDrop = 0;
+    let itemCant = 0;
+    if (this.itemUseTimer > 0) {
+      this.itemUseTimer = Math.max(0, this.itemUseTimer - dt);
+      const arc = Math.sin((1 - this.itemUseTimer / 0.55) * Math.PI);
+      itemDrop = arc * (this.itemUseThrow ? 0.14 : -0.05);
+      itemCant = arc * (this.itemUseThrow ? 0.5 : -0.25);
+    }
 
     this.gunGroup.visible = !this.scoped;
     const aimK = this.aiming && !this.isKnife ? 1 : 0;
@@ -369,12 +390,12 @@ export class Weapon {
     this.gunGroup.position.set(
       this.basePos.x * (1 - aimK * 0.92) + bobX * (1 - aimK * 0.7) + swingX,
       this.basePos.y + aimK * (ads ? Math.abs(ads.y) * 0.5 + 0.04 : 0.085)
-        - bobY * (1 - aimK * 0.7) + reloadDrop - switchDrop,
+        - bobY * (1 - aimK * 0.7) + reloadDrop - switchDrop - itemDrop,
       this.basePos.z + this.recoilZ
     );
     this.gunGroup.rotation.set(
       this.recoilPitch + reloadTilt, swingRotY,
-      (this.isReloading ? 0.25 : 0) + swingRotZ);
+      (this.isReloading ? 0.25 : 0) + swingRotZ + itemCant);
     if (this.isKnife && this.swingTimer <= 0) {
       this.gunGroup.rotation.set(0.1, -0.2, 0.1);
     }
