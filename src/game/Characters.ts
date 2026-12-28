@@ -475,7 +475,10 @@ function attachAiModel(id: CharacterId, avatar: THREE.Group, root: THREE.Group):
     root.add(ai);
     avatar.userData.aiModel = true;
     const mount = avatar.getObjectByName('held-weapon');
-    if (mount) mount.position.set(0.48, 0.62, -0.36);
+    // Grip in the AI cat's right paw (paw centre ~x0.30, y0.60,
+    // front z-0.34), not floating beside the wider body.
+    if (mount) mount.position.set(0.36, 0.7, -0.48);
+    if (mount) mount.rotation.y = -0.12;;
     if (avatar.userData.ghost) makeGhost(avatar);
   }).catch(() => { /* keep procedural fallback */ });
 }
@@ -506,12 +509,13 @@ export function buildCharacter(id: CharacterId): THREE.Group {
 function buildHeldWeapons(): THREE.Group {
   const mount = new THREE.Group();
   mount.name = 'held-weapon';
-  mount.position.set(0.5, 0.7, -0.24);
+  mount.position.set(0.38, 0.72, -0.44);
+  mount.rotation.y = -0.12;;
   const guns = createAllGuns();
   for (const id of Object.keys(guns) as GunId[]) {
     const model = guns[id].group;
     model.name = `held-${id}`;
-    model.scale.setScalar(id === 'pistol' ? 1.15 : 1.35);
+    model.scale.setScalar(id === 'pistol' ? 1.05 : id === 'knife' ? 1.15 : 1.2);
     model.visible = id === 'rifle';
     // Muzzle flash for the remote firing state, at the gun's marker.
     const flash = new THREE.Mesh(

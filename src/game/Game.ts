@@ -1118,9 +1118,13 @@ export class Game {
           setHeldWeapon(this.remoteAvatar, this.remoteWeapon);
           setCosmetic(this.remoteAvatar, msg.cosmetic ?? this.net.peerCosmetic);
         }
-        if (this.remoteAvatar && !this.remoteAvatar.getObjectByName('name-label')) {
+        if (this.remoteAvatar &&
+            this.remoteAvatar.userData.nameLabelText !== msg.name) {
+          const old = this.remoteAvatar.getObjectByName('name-label');
+          if (old) this.remoteAvatar.remove(old);
           const label = buildNameSprite(msg.name, this.net.isHost ? '#c4b5fd' : '#ffb37a');
           label.name = 'name-label';
+          this.remoteAvatar.userData.nameLabelText = msg.name;
           this.remoteAvatar.add(label);
         }
       } else if (msg.type === 'state') {
@@ -1260,6 +1264,11 @@ export class Game {
       btn.addEventListener('click', () => {
         (btn as HTMLButtonElement).blur();
         this.net.myCharacter = (btn as HTMLElement).dataset.character || 'zaizai';
+        // Default nickname follows the cat, so a kiki model never
+        // shows up under a 崽崽 nameplate (custom names are kept).
+        if (['崽崽', 'kiki'].includes(nameInput.value.trim())) {
+          nameInput.value = this.net.myCharacter === 'kiki' ? 'kiki' : '崽崽';
+        }
         this.rebuildGhostAvatar();
         document.querySelectorAll('.character-btn').forEach((b) =>
           b.classList.toggle('active', b === btn));
@@ -1442,9 +1451,9 @@ export class Game {
       // AI cat is wider with paws lower: hip mount sits by its paw.
       const ai = !!this.remoteAvatar.userData.aiModel;
       const target = this.remoteAiming
-        ? new THREE.Vector3(ai ? 0.34 : 0.32, ai ? 1.22 : 1.26, ai ? -0.42 : -0.34)
-        : new THREE.Vector3(ai ? 0.48 : 0.5,
-            (ai ? 0.62 : 0.7) + (body ? body.position.y : 0), ai ? -0.36 : -0.24);
+        ? new THREE.Vector3(ai ? 0.22 : 0.24, ai ? 1.18 : 1.24, ai ? -0.42 : -0.38)
+        : new THREE.Vector3(ai ? 0.36 : 0.38,
+            (ai ? 0.7 : 0.72) + (body ? body.position.y : 0), ai ? -0.48 : -0.44);
       target.y -= reloadK * 0.2;
       target.x -= reloadK * 0.08 + swingArc * 0.38;
       target.y += swingArc * 0.12;
@@ -1454,7 +1463,7 @@ export class Game {
       else mount.position.lerp(target, Math.min(1, dt * 12));
       mount.rotation.set(
         (this.remoteAiming ? 0.04 : -0.05) - reloadK * 0.55 - swingArc * 0.3,
-        swingArc * 0.8,
+        -0.12 + swingArc * 0.8,
         reloadK * 0.4 - swingArc * 1.6);
     }
     setKnifeTrail(this.remoteAvatar, this.remoteWeapon === 'knife' ? swingArc : 0);
@@ -2157,8 +2166,8 @@ export class Game {
       this.peerCloneAvatar.visible = this.net.connected;
       const rp = this.remoteAvatar.position;
       this.peerCloneAvatar.position.set(
-        rp.x + Math.cos(this.remoteYaw) * 1.35, rp.y,
-        rp.z - Math.sin(this.remoteYaw) * 1.35);
+        rp.x + Math.cos(this.remoteYaw) * 1.8, rp.y,
+        rp.z - Math.sin(this.remoteYaw) * 1.8);
       this.peerCloneAvatar.rotation.y = this.remoteYaw;
     } else if (this.peerCloneAvatar) {
       this.peerCloneAvatar.visible = false;
