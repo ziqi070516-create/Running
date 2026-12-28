@@ -403,35 +403,45 @@ export function setCharacterDetail(avatar: THREE.Group, high: boolean): void {
 }
 
 /**
- * AI-generated 崽崽 model (Hunyuan3D-2.1, meshopt-compressed GLB,
- * ~18k tris / 354KB, base64 in zaizaiModel.ts). Static mesh, no
- * skeleton: Game's whole-body pose (bob / lean / squash / stagger)
- * drives it. The procedural cat stays visible until the GLB loads
- * and remains the fallback if loading fails. kiki keeps the
- * procedural model until her AI model is generated.
+ * AI-generated cat models (Hunyuan3D-2.1, meshopt-compressed GLBs,
+ * ~18k tris, base64 in zaizaiModel.ts / kikiModel.ts). Static
+ * meshes, no skeleton: Game's whole-body pose (bob / lean /
+ * squash / stagger) drives them. The procedural cat stays visible
+ * until the GLB loads and remains the fallback if loading fails.
  */
-let zaizaiModel: Promise<THREE.Group> | null = null;
+const aiModels = new Map<CharacterId, Promise<THREE.Group>>();
 
-function loadZaizaiModel(): Promise<THREE.Group> {
-  if (!zaizaiModel) {
+function loadAiModel(id: CharacterId): Promise<THREE.Group> {
+  let cached = aiModels.get(id);
+  if (!cached) {
     const loader = new GLTFLoader();
     loader.setMeshoptDecoder(MeshoptDecoder);
-    zaizaiModel = import('./zaizaiModel').then(async ({ ZAIZAI_GLB_BASE64 }) => {
-      const bin = atob(ZAIZAI_GLB_BASE64);
+    const source = id === 'zaizai'
+      ? import('./zaizaiModel').then((m) => m.ZAIZAI_GLB_BASE64)
+      : import('./kikiModel').then((m) => m.KIKI_GLB_BASE64);
+    cached = source.then(async (base64) => {
+      const bin = atob(base64);
       const bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
       return loader.parseAsync(bytes.buffer, '');
     }).then((gltf) => {
       const model = gltf.scene;
-      // Model faces +Z, ~1.99 tall, feet at y=-1.0: face -Z like the
-      // procedural cat, scale to ~1.85, feet on y=0.
-      const s = 1.85 / 1.987;
+      // Models face +Z with feet near y=-1: face -Z like the
+      // procedural cat, scale height to ~1.85, feet on y=0,
+      // centered on x/z (bbox-normalized, same for both cats).
+      const box = new THREE.Box3().setFromObject(model);
+      const size = box.getSize(new THREE.Vector3());
+      const center = box.getCenter(new THREE.Vector3());
+      const s = 1.85 / size.y;
       model.scale.setScalar(s);
       model.rotation.y = Math.PI;
-      model.position.y = 0.998 * s;
+      model.position.set(center.x * s, -box.min.y * s, center.z * s);
       model.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
           obj.castShadow = true;
+          if (!obj.geometry.getAttribute('normal')) {
+            obj.geometry.computeVertexNormals();
+          }
           const m = obj.material as THREE.MeshStandardMaterial;
           if (m && 'envMapIntensity' in m) m.envMapIntensity = 0.55;
         }
@@ -444,13 +454,14 @@ function loadZaizaiModel(): Promise<THREE.Group> {
     // A failed load must not poison later avatars forever, but also
     // must not spam retries within a session: keep the rejection
     // cached; procedural fallback covers it.
-    zaizaiModel.catch(() => { /* fallback stays */ });
+    cached.catch(() => { /* fallback stays */ });
+    aiModels.set(id, cached);
   }
-  return zaizaiModel;
+  return cached;
 }
 
-function attachZaizaiModel(avatar: THREE.Group, root: THREE.Group): void {
-  loadZaizaiModel().then((model) => {
+function attachAiModel(id: CharacterId, avatar: THREE.Group, root: THREE.Group): void {
+  loadAiModel(id).then((model) => {
     const ai = model.clone(true);
     // Remove procedural body parts outright (hiding was not enough:
     // setCharacterDetail re-showed detailHigh stripes, which then
@@ -482,7 +493,7 @@ export function buildCharacter(id: CharacterId): THREE.Group {
     if (obj instanceof THREE.Mesh) obj.castShadow = true;
   });
   if (!defaultDetailHigh) setCharacterDetail(g, false);
-  if (isZaizai) attachZaizaiModel(g, root);
+  attachAiModel(isZaizai ? 'zaizai' : 'kiki', g, root);
   return g;
 }
 /**
