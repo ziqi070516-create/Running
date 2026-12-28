@@ -8,7 +8,8 @@ export interface TouchCallbacks {
   onSwitch: () => void;
   onGrapple: () => void;
   onPush: () => void;
-  onAim: (held: boolean) => void;
+  /** Toggle ADS/scope; returns the new aiming state for button styling. */
+  onAimToggle: () => boolean;
 }
 
 export class TouchControls {
@@ -54,6 +55,10 @@ export class TouchControls {
     return !this.root.classList.contains('hidden');
   }
 
+  public setAimActive(active: boolean): void {
+    this.btnAim?.classList.toggle('active', active);
+  }
+
   public hide(): void {
     document.body.classList.remove('touch-mode');
     this.root.classList.add('hidden');
@@ -71,7 +76,8 @@ export class TouchControls {
     this.btnFire.classList.remove('active');
     this.btnAim?.classList.remove('active');
     this.callbacks.onFireEnd();
-    this.callbacks.onAim(false);
+    // Aim state is owned by Game (toggle); it resets aim itself on
+    // pause/respawn/switch and syncs this button via setAimActive.
   }
 
   private bindEvents(): void {
@@ -245,20 +251,12 @@ export class TouchControls {
       e.preventDefault();
       this.callbacks.onPush();
     });
-    // Hold-to-aim (ADS / sniper scope), mirrors right mouse button.
-    const startAim = (e: TouchEvent) => {
+    // Toggle aim (ADS / sniper scope), mirrors right-click toggle:
+    // tap once to aim, tap again to cancel.
+    this.btnAim.addEventListener('touchstart', (e) => {
       e.preventDefault();
-      this.btnAim.classList.add('active');
-      this.callbacks.onAim(true);
-    };
-    const endAim = (e: TouchEvent) => {
-      e.preventDefault();
-      this.btnAim.classList.remove('active');
-      this.callbacks.onAim(false);
-    };
-    this.btnAim.addEventListener('touchstart', startAim, { passive: false });
-    this.btnAim.addEventListener('touchend', endAim, { passive: false });
-    this.btnAim.addEventListener('touchcancel', endAim, { passive: false });
+      this.setAimActive(this.callbacks.onAimToggle());
+    }, { passive: false });
   }
 
   private updateJoystick(clientX: number, clientY: number): void {

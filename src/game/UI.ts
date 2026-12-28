@@ -158,7 +158,7 @@ export class UI {
     this.showPrompt(null);
     this.showCountdown(null);
     if (mode === 'start') {
-      this.menuTitle.textContent = '霓虹跑酷：靶场冲刺';
+      this.menuTitle.textContent = 'running';
       this.menuSubtitle.textContent =
         '在熔岩上方的浮岛间跑酷冲刺！跳平台、走独木桥、踩弹跳与加速垫，射爆红色靶子升起能量桥，收集星星，冲向终点光环。掉下去会回到检查点并罚时 3 秒。';
       this.startBtn.textContent = '点击开始跑酷';

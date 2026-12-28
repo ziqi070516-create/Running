@@ -49,6 +49,8 @@ export class Weapon {
   private readonly basePos = new THREE.Vector3(0.24, -0.22, -0.5);
   private effects: Effects | null = null;
   public aiming = false;
+  /** Sniper scope engaged: gun model hidden so it can't block the shot. */
+  public scoped = false;
   private muzzleMesh!: THREE.Mesh;
   private muzzleLight!: THREE.PointLight;
   private readonly raycaster = new THREE.Raycaster();
@@ -109,6 +111,15 @@ export class Weapon {
 
   public get maxAmmo(): number {
     return this.spec.maxAmmo;
+  }
+
+  public get modelVisible(): boolean {
+    return this.gunGroup.visible;
+  }
+
+  /** Apply scope visibility immediately (pause/menu stop the update loop). */
+  public refreshModelVisibility(): void {
+    this.gunGroup.visible = !this.scoped;
   }
 
   public get isKnife(): boolean {
@@ -415,6 +426,7 @@ export class Weapon {
       switchDrop = Math.sin((this.switchTimer / 0.22) * Math.PI) * 0.16;
     }
 
+    this.gunGroup.visible = !this.scoped;
     const aimK = this.aiming && !this.isKnife ? 1 : 0;
     this.gunGroup.position.set(
       this.basePos.x * (1 - aimK * 0.92) + bobX * (1 - aimK * 0.7) + swingX,

@@ -161,8 +161,9 @@ export class Game {
       onPush: () => {
         if (this.state === 'playing') this.tryPush();
       },
-      onAim: (held) => {
-        if (this.state === 'playing' && !this.onlineOverlay) this.aiming = held;
+      onAimToggle: () => {
+        if (this.state === 'playing' && !this.onlineOverlay) this.toggleAim();
+        return this.aiming;
       },
     });
 
@@ -415,17 +416,19 @@ export class Game {
 
     window.addEventListener('blur', () => {
       this.isFiring = false;
-      this.aiming = false;
+      this.setAiming(false);
       this.mouseLastPos = null;
     });
     window.addEventListener('contextmenu', (e) => {
       if (this.state === 'playing') e.preventDefault();
     });
+    // Toggle aim (ADS / sniper scope): right-click once to aim, again to
+    // cancel. Hold-to-aim broke firing on iPad Safari, where holding the
+    // right button swallows the left-button mousedown.
     window.addEventListener('mousedown', (e) => {
-      if (e.button === 2 && this.state === 'playing' && !this.onlineOverlay) this.aiming = true;
-    });
-    window.addEventListener('mouseup', (e) => {
-      if (e.button === 2) this.aiming = false;
+      if (e.button === 2 && this.state === 'playing' && !this.onlineOverlay) {
+        this.toggleAim();
+      }
     });
 
     // Fullscreen toggle: menu button (also reachable from pause) or F key.
@@ -668,7 +671,7 @@ export class Game {
 
   private pauseGame(): void {
     this.isFiring = false;
-    this.aiming = false;
+    this.setAiming(false);
     document.body.classList.remove('scoped');
     this.mouseLastPos = null;
     this.player.clearInputs();
@@ -692,6 +695,23 @@ export class Game {
     document.body.classList.remove('playing');
     this.setCursorHidden(false);
     this.ui.showMenu('paused');
+  }
+
+  private setAiming(value: boolean): void {
+    // Knife has no ADS; aiming never sticks on it.
+    this.aiming = value && !this.weapon.isKnife;
+    this.touchControls.setAimActive(this.aiming);
+    // Sync scope overlay + gun visibility now, not next frame: the loop
+    // stops updating aim while paused/in menus.
+    const scoped = this.aiming && this.weapon.spec.id === 'sniper';
+    this.weapon.aiming = this.aiming;
+    this.weapon.scoped = scoped;
+    this.weapon.refreshModelVisibility();
+    document.body.classList.toggle('scoped', scoped);
+  }
+
+  private toggleAim(): void {
+    this.setAiming(!this.aiming);
   }
 
   private closeOnlineOverlay(): void {
@@ -979,6 +999,7 @@ export class Game {
 
   private switchWeapon(index: number): void {
     if (this.weapon.switchTo(index)) {
+      this.setAiming(false);
       this.player.speedMultiplier = this.weapon.spec.speedMultiplier;
       document.querySelectorAll('.weapon-btn').forEach((btn) => {
         btn.classList.toggle('active',
@@ -1005,6 +1026,7 @@ export class Game {
     this.finishCountdown = 0;
     this.lastFinishShown = -1;
     this.raceEnded = false;
+    this.setAiming(false);
     this.world.reset();
     this.targets.reset();
     this.weapon.reset();
@@ -1016,6 +1038,8 @@ export class Game {
   private respawnAtCheckpoint(penalty: boolean): void {
     if (this.respawning) return;
     this.respawning = true;
+    this.setAiming(false);
+    this.isFiring = false;
     if (penalty) {
       this.elapsed += 3;
       this.falls += 1;
@@ -1350,6 +1374,7 @@ export class Game {
   private updateAimAndCamera(dt: number): void {
     const scoped = this.aiming && this.weapon.spec.id === 'sniper';
     this.weapon.aiming = this.aiming;
+    this.weapon.scoped = scoped;
     this.player.aimSensitivityScale = scoped ? 0.32 : this.aiming ? 0.62 : 1;
     document.body.classList.toggle('scoped', scoped);
     const sprinting = this.player.isSprinting &&
