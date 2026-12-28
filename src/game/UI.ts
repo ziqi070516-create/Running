@@ -170,7 +170,7 @@ export class UI {
     this.showPrompt(null);
     this.showCountdown(null);
     if (mode === 'start') {
-      this.menuTitle.textContent = 'running';
+      this.menuTitle.textContent = 'Running';
       this.menuSubtitle.textContent =
         '三章世界等你冲线：晨光城市、蜜桃黄昏海岛、薄荷森林工厂。跳平台、走独木桥、踩弹跳与加速垫，射爆靶子升起能量桥，收集星星，冲向终点光环。掉下去会回到检查点并罚时 3 秒。';
       this.startBtn.textContent = '点击开始跑酷';
