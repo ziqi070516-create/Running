@@ -106,34 +106,34 @@ export class World {
     const palettes = [
       null,
       { // 1 晨光城市: light blue sky, cream platforms, orange-pink accent
-        zenith: 0x63b8f0, mid: 0xb8e4fc, horizon: 0xfff3df, fog: 0xd9f0fd, sun: 0xfff6d8,
+        zenith: 0x4f9fd8, mid: 0x93c8e8, horizon: 0xf2ddba, fog: 0xbcd9ec, sun: 0xf7e3b0,
         sunPos: [-85, 95, -185], sunScale: 40,
-        platBase: '#ffffff', platSeam: '#ffd9c2', altBase: '#fffdf9', altSeam: '#ffd9c2',
+        platBase: '#f0e7da', platSeam: '#eebd9c', altBase: '#e9dfd0', altSeam: '#ffd9c2',
         edge: 0xff6b2c, edgeEmissive: 0xff6b2c, beam: 0xffb25e, beamEmissive: 0xff9e57,
-        under: 0xe0cfc2, silhouette: 0xa9cdea, silhouetteFar: 0xc4dff3, propDark: 0x87a8c8,
-        groundBase: '#eaf6fd', groundBlobs: ['#ffffff', '#ffe9d2', '#c4dff3', '#ffd9b8'],
-        groundEmissive: 0xbcdcf5, accent: 0xff6b2c, accent2: 0x2ec4b6,
-        hemiSky: 0xd6ecff, hemiGround: 0xffe2c4, particle: 0xffb37a,
+        under: 0xc4ab94, silhouette: 0x86b4d4, silhouetteFar: 0xa9c8de, propDark: 0x6f93b4,
+        groundBase: '#cfe2ee', groundBlobs: ['#eef3f0', '#f2ddba', '#a9c8de', '#eec39a'],
+        groundEmissive: 0x93b8d0, accent: 0xff6b2c, accent2: 0x2ec4b6,
+        hemiSky: 0xbcd9ec, hemiGround: 0xe8c9a4, particle: 0xffb37a,
       },
       { // 2 蜜桃黄昏海岛: pink-violet dusk, low sun, pure white platforms, orange trim (B2)
-        zenith: 0xbd97ec, mid: 0xffb0c4, horizon: 0xffe7c8, fog: 0xffd9e2, sun: 0xffd9a0,
+        zenith: 0x9d7cc9, mid: 0xe88ca6, horizon: 0xf2cfa4, fog: 0xe3b3c0, sun: 0xf2bd7e,
         sunPos: [0, 30, -210], sunScale: 74,
-        platBase: '#ffffff', platSeam: '#ffd9c2', altBase: '#fffdf9', altSeam: '#ffd9c2',
+        platBase: '#f0e7da', platSeam: '#eebd9c', altBase: '#e9dfd0', altSeam: '#ffd9c2',
         edge: 0xff6b2c, edgeEmissive: 0xff6b2c, beam: 0xffb25e, beamEmissive: 0xff9e57,
-        under: 0xe0cfc2, silhouette: 0xb79bdb, silhouetteFar: 0xd3bce8, propDark: 0xa58ac2,
-        groundBase: '#fff1f4', groundBlobs: ['#ffe3c2', '#ffffff', '#ffd9e2', '#ffc98a'],
-        groundEmissive: 0xf9c9d8, accent: 0xff6b2c, accent2: 0xff5c8a,
-        hemiSky: 0xf3dcff, hemiGround: 0xffd9b8, particle: 0xffc4a3,
+        under: 0xc4ab94, silhouette: 0x9a7fc0, silhouetteFar: 0xb7a0d0, propDark: 0x866fa8,
+        groundBase: '#ecd3d8', groundBlobs: ['#f2cfa4', '#f3ece2', '#e3b3c0', '#e8ac72'],
+        groundEmissive: 0xd69cae, accent: 0xff6b2c, accent2: 0xff5c8a,
+        hemiSky: 0xdcc2e8, hemiGround: 0xe8bd94, particle: 0xffc4a3,
       },
       { // 3 薄荷森林工厂: mint sky, white platforms, orange accent
-        zenith: 0x63d6b4, mid: 0xbdf0dc, horizon: 0xf4fff9, fog: 0xd2f7ea, sun: 0xfffbea,
+        zenith: 0x4cb598, mid: 0x93d4ba, horizon: 0xdcead2, fog: 0xaed8c4, sun: 0xf2e3ae,
         sunPos: [85, 92, -185], sunScale: 40,
-        platBase: '#ffffff', platSeam: '#ffd9c2', altBase: '#fffdf9', altSeam: '#ffd9c2',
+        platBase: '#f0e7da', platSeam: '#eebd9c', altBase: '#e9dfd0', altSeam: '#ffd9c2',
         edge: 0xff6b2c, edgeEmissive: 0xff6b2c, beam: 0xffb25e, beamEmissive: 0xff9e57,
-        under: 0xe0cfc2, silhouette: 0x8fcdb4, silhouetteFar: 0xb5e3d0, propDark: 0x6fa58c,
-        groundBase: '#e4faf1', groundBlobs: ['#ffffff', '#fff3d6', '#b5e3d0', '#ffd9b8'],
-        groundEmissive: 0xa5dec0, accent: 0xff6b2c, accent2: 0x14b8a6,
-        hemiSky: 0xd9f7e8, hemiGround: 0xffe8c8, particle: 0xa8e6c8,
+        under: 0xc4ab94, silhouette: 0x72b294, silhouetteFar: 0x97c4ac, propDark: 0x5c8f74,
+        groundBase: '#c4e2d2', groundBlobs: ['#eef3ec', '#eee0ba', '#97c4ac', '#eec39a'],
+        groundEmissive: 0x82bfa0, accent: 0xff6b2c, accent2: 0x14b8a6,
+        hemiSky: 0xb8dcc8, hemiGround: 0xe8cfa4, particle: 0xa8e6c8,
       },
     ];
     return palettes[this.chapter]!;
@@ -298,7 +298,7 @@ export class World {
     const pal = this.palette();
     // Puffy flat-white clouds drifting beside the course.
     const cloudMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff, transparent: true, opacity: 0.88, fog: false, depthWrite: false,
+      color: 0xece2d4, transparent: true, opacity: 0.72, fog: false, depthWrite: false,
     });
     for (let i = 0; i < 18; i++) {
       const cloud = new THREE.Group();
@@ -320,13 +320,13 @@ export class World {
       this.scene.add(cloud);
     }
     // Chapter sun: warm glow + soft disc (low and big at peach dusk).
-    const sun = makeGlowSprite(pal.sun, pal.sunScale, 0.55);
+    const sun = makeGlowSprite(pal.sun, pal.sunScale, 0.38);
     sun.position.set(pal.sunPos[0], pal.sunPos[1], pal.sunPos[2]);
     (sun.material as THREE.SpriteMaterial).fog = false;
     this.scene.add(sun);
     const sunCore = new THREE.Mesh(
       new THREE.CircleGeometry(this.chapter === 2 ? 11 : 6.5, 36),
-      new THREE.MeshBasicMaterial({ color: 0xfff6e0, fog: false, transparent: true, opacity: 0.95 }));
+      new THREE.MeshBasicMaterial({ color: 0xf7dfae, fog: false, transparent: true, opacity: 0.78 }));
     sunCore.position.copy(sun.position);
     this.scene.add(sunCore);
     // Distant mountain silhouettes ringing the course, tinted per chapter.
@@ -395,11 +395,11 @@ export class World {
   }
 
   private setupLighting(): void {
-    this.scene.add(new THREE.AmbientLight(0xffffff, 0.72));
-    const hemi = new THREE.HemisphereLight(this.palette().hemiSky, this.palette().hemiGround, 0.95);
+    this.scene.add(new THREE.AmbientLight(0xffffff, 0.52));
+    const hemi = new THREE.HemisphereLight(this.palette().hemiSky, this.palette().hemiGround, 0.7);
     hemi.position.set(0, 30, -30);
     this.scene.add(hemi);
-    const dir = new THREE.DirectionalLight(0xfff4e0, 1.35);
+    const dir = new THREE.DirectionalLight(0xfff4e0, 1.02);
     dir.position.set(25, 40, 5);
     dir.target.position.set(0, 0, -35);
     dir.castShadow = true;
@@ -416,7 +416,7 @@ export class World {
     // Soft chapter accent point lights warm the white platforms.
     const pal = this.palette();
     for (let i = 0; i < 3; i++) {
-      const pt = new THREE.PointLight(i % 2 ? pal.accent2 : pal.accent, 26, 46, 1.8);
+      const pt = new THREE.PointLight(i % 2 ? pal.accent2 : pal.accent, 15, 46, 1.8);
       pt.position.set(i % 2 ? 9 : -9, 9 + i * 2, 4 - i * 52);
       this.scene.add(pt);
     }

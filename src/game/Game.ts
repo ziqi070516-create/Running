@@ -101,7 +101,7 @@ export class Game {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.02;
+    this.renderer.toneMappingExposure = 0.88 // eye-friendly: overall brightness lowered after user feedback;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     this.scene = new THREE.Scene();
@@ -220,7 +220,7 @@ export class Game {
     this.composer.setPixelRatio(ratio);
     this.composer.setSize(window.innerWidth, window.innerHeight);
     this.bloomPass.enabled = this.qualityTier !== 'low';
-    this.bloomPass.strength = this.qualityTier === 'high' ? 0.34 : 0.24; // light scenes: gentle glow, no blowout
+    this.bloomPass.strength = this.qualityTier === 'high' ? 0.28 : 0.2; // light scenes: gentle glow, no blowout
     this.renderer.shadowMap.enabled = this.qualityTier !== 'low';
     this.world.setShadowQuality(this.qualityTier === 'high' ? 2048 : 1024,
       this.qualityTier !== 'low');
