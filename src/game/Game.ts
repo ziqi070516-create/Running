@@ -301,6 +301,17 @@ export class Game {
   }
 
   private bindEvents(): void {
+    // Audio unlock on ANY gesture (tap/click/key), not just the start
+    // button: iPad Safari can leave the context suspended otherwise,
+    // which meant zero SFX on device. unlock() no-ops once running.
+    const unlockAudio = () => this.sound.unlock();
+    window.addEventListener('pointerdown', unlockAudio, true);
+    window.addEventListener('touchend', unlockAudio, true);
+    window.addEventListener('keydown', unlockAudio, true);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) this.sound.unlock();
+    });
+
     window.addEventListener('resize', () => {
       this.camera.aspect = window.innerWidth / window.innerHeight;
       this.camera.updateProjectionMatrix();

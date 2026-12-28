@@ -16,7 +16,19 @@ export class Sound {
     if (on) this.unlock();
   }
 
-  /** Must be called from a user gesture at least once. */
+  /** Context state for diagnostics ('none' before first unlock). */
+  public get state(): string {
+    return this.ctx ? this.ctx.state : 'none';
+  }
+
+  /**
+   * Create/resume the context. Safe to call on every user gesture:
+   * iPad Safari often leaves a context created outside a "real" tap
+   * in 'suspended'/'interrupted', and a fire-and-forget resume() from
+   * the start button alone proved unreliable on device (no SFX at all).
+   * Playing a 1-sample silent buffer inside the gesture is the classic
+   * iOS unlock; we retry on every gesture until state is 'running'.
+   */
   public unlock(): void {
     if (!this.enabled) return;
     try {
@@ -26,19 +38,29 @@ export class Sound {
         if (!AC) return;
         this.ctx = new AC();
         this.master = this.ctx.createGain();
-        this.master.gain.value = 0.5;
+        this.master.gain.value = 0.9;
         // Gentle compression keeps shotgun + hits from clipping.
         const comp = this.ctx.createDynamicsCompressor();
+        comp.threshold.value = -18;
+        comp.ratio.value = 8;
         this.master.connect(comp);
         comp.connect(this.ctx.destination);
       }
-      if (this.ctx.state === 'suspended') void this.ctx.resume();
+      if (this.ctx.state !== 'running') {
+        void this.ctx.resume();
+        const silent = this.ctx.createBuffer(1, 1, this.ctx.sampleRate);
+        const src = this.ctx.createBufferSource();
+        src.buffer = silent;
+        src.connect(this.ctx.destination);
+        src.start(0);
+      }
     } catch { /* audio unavailable */ }
   }
 
   private tone(freq: number, endFreq: number, dur: number, type: OscillatorType,
                vol: number, delay = 0): void {
     if (!this.enabled || !this.ctx || !this.master) return;
+    if (this.ctx.state !== 'running') void this.ctx.resume();
     const t0 = this.ctx.currentTime + delay;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
@@ -54,6 +76,7 @@ export class Sound {
   private noise(dur: number, vol: number, filterFreq: number, delay = 0,
                 type: BiquadFilterType = 'lowpass'): void {
     if (!this.enabled || !this.ctx || !this.master) return;
+    if (this.ctx.state !== 'running') void this.ctx.resume();
     const t0 = this.ctx.currentTime + delay;
     const len = Math.max(1, Math.floor(this.ctx.sampleRate * dur));
     const buffer = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
