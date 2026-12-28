@@ -27,6 +27,19 @@ export class UI {
   private readonly finalTime = document.getElementById('final-kills') as HTMLElement;
   private readonly finalStars = document.getElementById('final-score') as HTMLElement;
   private readonly startBtn = document.getElementById('start-btn') as HTMLButtonElement;
+  private readonly pointsValue = document.getElementById('points-value') as HTMLSpanElement;
+  private readonly comboValue = document.getElementById('combo-value') as HTMLSpanElement;
+  private readonly countdownEl = document.getElementById('countdown-display') as HTMLDivElement;
+  private readonly indicator = document.getElementById('target-indicator') as HTMLDivElement;
+  private readonly indicatorArrow = document.getElementById('target-arrow') as HTMLSpanElement;
+  private readonly indicatorDist = document.getElementById('target-distance') as HTMLSpanElement;
+  private readonly promptEl = document.getElementById('context-prompt') as HTMLDivElement;
+  private readonly popups = document.getElementById('score-popups') as HTMLDivElement;
+  private readonly fadeEl = document.getElementById('fade-overlay') as HTMLDivElement;
+  private readonly reloadFill = document.getElementById('reload-bar-fill') as HTMLDivElement;
+  private readonly finalPoints = document.getElementById('final-points') as HTMLElement;
+  private readonly finalRating = document.getElementById('final-rating') as HTMLElement;
+  private readonly restartBtn = document.getElementById('btn-restart') as HTMLButtonElement;
 
   private hitTimer: number | null = null;
   private damageTimer: number | null = null;
@@ -46,7 +59,62 @@ export class UI {
     this.progressFill.style.backgroundColor = '#38bdf8';
   }
 
-  public updateAmmo(current: number, max: number, isReloading: boolean): void {
+  public updateScore(points: number, combo: number, multiplier: number): void {
+    this.pointsValue.textContent = String(points);
+    this.comboValue.textContent = combo >= 2 ? `连击 x${multiplier.toFixed(1)}` : '';
+  }
+
+  public scorePopup(text: string, weak = false): void {
+    const el = document.createElement('div');
+    el.className = weak ? 'score-popup weak' : 'score-popup';
+    el.textContent = text;
+    el.style.left = `${(Math.random() - 0.5) * 90}px`;
+    this.popups.appendChild(el);
+    window.setTimeout(() => el.remove(), 980);
+    while (this.popups.children.length > 6) this.popups.firstChild?.remove();
+  }
+
+  public showCountdown(text: string | null): void {
+    if (text === null) { this.countdownEl.classList.remove('show'); return; }
+    this.countdownEl.textContent = text;
+    this.countdownEl.classList.remove('show');
+    void this.countdownEl.offsetWidth; // restart the pop transition
+    this.countdownEl.classList.add('show');
+  }
+
+  /** x/y are CSS pixels; angleDeg rotates the arrow (0 = up). */
+  public showIndicator(x: number, y: number, angleDeg: number, dist: number, label: string): void {
+    this.indicator.style.left = `${x}px`;
+    this.indicator.style.top = `${y}px`;
+    this.indicatorArrow.style.transform = `rotate(${angleDeg}deg)`;
+    this.indicatorArrow.textContent = label;
+    this.indicatorDist.textContent = `${Math.round(dist)}m`;
+    this.indicator.classList.add('show');
+  }
+
+  public hideIndicator(): void { this.indicator.classList.remove('show'); }
+
+  public showPrompt(text: string | null): void {
+    if (!text) { this.promptEl.classList.remove('show'); return; }
+    this.promptEl.textContent = text;
+    this.promptEl.classList.add('show');
+  }
+
+  public setCrosshairSpread(spread01: number, grappleReady: boolean): void {
+    this.crosshair.style.setProperty('--spread', `${Math.round(spread01 * 11)}px`);
+    this.crosshair.classList.toggle('grapple-ready', grappleReady);
+  }
+
+  public fadeThrough(midpoint: () => void): void {
+    this.fadeEl.classList.add('active');
+    window.setTimeout(() => {
+      midpoint();
+      this.fadeEl.classList.remove('active');
+    }, 190);
+  }
+
+  public updateAmmo(current: number, max: number, isReloading: boolean, reloadProgress = 0): void {
+    this.reloadFill.style.width = `${Math.round(reloadProgress * 100)}%`;
     this.ammoCurrent.textContent = current < 0 ? '∞' : String(current);
     this.ammoMax.textContent = max < 0 ? '∞' : String(max);
     this.ammoCurrent.classList.toggle('low', current <= 8);
@@ -81,8 +149,14 @@ export class UI {
     }, 180);
   }
 
-  public showMenu(mode: MenuMode, time = 0, stars = 0, best = 0): void {
+  public showMenu(mode: MenuMode, time = 0, stars = 0, best = 0,
+                  points = 0, rating = '', bestPoints = 0): void {
     this.menuOverlay.classList.remove('hidden');
+    this.menuOverlay.dataset.mode = mode;
+    this.restartBtn.classList.toggle('hidden', mode !== 'paused');
+    this.hideIndicator();
+    this.showPrompt(null);
+    this.showCountdown(null);
     if (mode === 'start') {
       this.menuTitle.textContent = '霓虹跑酷：靶场冲刺';
       this.menuSubtitle.textContent =
@@ -102,8 +176,17 @@ export class UI {
       this.startBtn.textContent = '再来一局';
       this.finalTime.textContent = `${formatTime(time)}（最佳 ${best > 0 ? formatTime(best) : '--'}）`;
       this.finalStars.textContent = `${stars} ⭐`;
+      this.finalPoints.textContent = bestPoints > points
+        ? `${points}（最佳 ${bestPoints}）` : `${points}`;
+      this.finalRating.textContent = rating || '—';
       this.menuStats.classList.remove('hidden');
     }
+  }
+
+  public setMenuText(title: string, subtitle: string, startLabel: string): void {
+    this.menuTitle.textContent = title;
+    this.menuSubtitle.textContent = subtitle;
+    this.startBtn.textContent = startLabel;
   }
 
   public isMenuVisible(): boolean {

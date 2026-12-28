@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { makeGlowSprite } from './Effects';
 
 interface GateTarget {
   mesh: THREE.Mesh;
@@ -13,6 +14,7 @@ export interface HitOutcome {
   destroyed: boolean;
   gateId: number;
   remainingInGate: number;
+  position: THREE.Vector3 | null;
 }
 
 /**
@@ -120,8 +122,9 @@ export class TargetManager {
     const mesh = new THREE.Mesh(
       new THREE.BoxGeometry(1.05, 1.05, 1.05),
       new THREE.MeshStandardMaterial({
-        color: 0xef4444, roughness: 0.4, metalness: 0.15,
-        emissive: 0x991b1b, emissiveIntensity: 0.45,
+        // Magenta-red: reads clearly against orange lava, unlike pure red.
+        color: 0xe11d63, roughness: 0.35, metalness: 0.15,
+        emissive: 0x9d174d, emissiveIntensity: 0.75,
       }));
     const band = new THREE.Mesh(
       new THREE.BoxGeometry(1.09, 0.26, 1.09),
@@ -135,7 +138,15 @@ export class TargetManager {
         color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.8, roughness: 0.3,
       }));
     core.position.z = 0.62;
+    core.name = 'weak-core';
     mesh.add(core);
+    // White outline + halo so targets pop at distance.
+    const outline = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(1.12, 1.12, 1.12)),
+      new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9 }));
+    mesh.add(outline);
+    const glow = makeGlowSprite(0xf43f5e, 1.9, 0.3);
+    mesh.add(glow);
     mesh.position.set(x, y, z);
     mesh.castShadow = true;
     this.scene.add(mesh);
@@ -149,13 +160,28 @@ export class TargetManager {
     return this.targets.filter((t) => t.alive).map((t) => t.mesh);
   }
 
+  /** Nearest alive target position (for the HUD direction indicator). */
+  public nearestAlive(from: THREE.Vector3): { pos: THREE.Vector3; dist: number } | null {
+    let best: { pos: THREE.Vector3; dist: number } | null = null;
+    for (const t of this.targets) {
+      if (!t.alive) continue;
+      const dist = t.mesh.position.distanceTo(from);
+      if (!best || dist < best.dist) best = { pos: t.mesh.position.clone(), dist };
+    }
+    return best;
+  }
+
+  public get aliveCount(): number {
+    return this.targets.filter((t) => t.alive).length;
+  }
+
   public remainingInGate(gateId: number): number {
     return this.targets.filter((t) => t.gateId === gateId && t.alive).length;
   }
 
   public handleHit(hitMesh: THREE.Object3D): HitOutcome {
     const target = this.targets.find((t) => t.mesh === hitMesh && t.alive);
-    if (!target) return { hit: false, destroyed: false, gateId: -1, remainingInGate: 0 };
+    if (!target) return { hit: false, destroyed: false, gateId: -1, remainingInGate: 0, position: null };
     target.alive = false;
     target.mesh.visible = false;
     return {
@@ -163,6 +189,7 @@ export class TargetManager {
       destroyed: true,
       gateId: target.gateId,
       remainingInGate: this.remainingInGate(target.gateId),
+      position: target.mesh.position.clone(),
     };
   }
 
@@ -179,6 +206,8 @@ export class TargetManager {
     for (const t of this.targets) {
       if (!t.alive) continue;
       t.mesh.rotation.y += dt * 1.4;
+      const pulse = 1 + Math.sin(this.time * 4 + t.bobPhase) * 0.05;
+      t.mesh.scale.setScalar(pulse);
       t.mesh.position.y = t.basePos.y + Math.sin(this.time * 2.2 + t.bobPhase) * 0.35;
       if (t.gateId === 1 || this.targets.length >= 5) {
         t.mesh.position.x = t.basePos.x + Math.sin(this.time * 0.9 + t.bobPhase) * 1.1;

@@ -1,10 +1,21 @@
 import * as THREE from 'three';
+import { Effects, makeGlowSprite } from './Effects';
+
+export interface HitDetail {
+  mesh: THREE.Object3D;
+  point: THREE.Vector3;
+  /** Hit the glowing white core — counts as a weak-point crit. */
+  weak: boolean;
+}
 
 export interface FireResult {
   fired: boolean;
   hitTargetMesh: THREE.Object3D | null;
   hitTargetMeshes: THREE.Object3D[];
   hitPoint: THREE.Vector3 | null;
+  hitDetails: HitDetail[];
+  /** True when the trigger was pulled on an empty magazine. */
+  dryFire: boolean;
 }
 
 export interface WeaponSpec {
@@ -35,7 +46,9 @@ export class Weapon {
   private readonly ammoByWeapon: number[] = WEAPONS.map((w) => Math.max(0, w.maxAmmo));
   private readonly gunGroup = new THREE.Group();
   private readonly models: THREE.Group[] = [];
-  private readonly basePos = new THREE.Vector3(0.28, -0.25, -0.48);
+  private readonly basePos = new THREE.Vector3(0.24, -0.22, -0.5);
+  private effects: Effects | null = null;
+  public aiming = false;
   private muzzleMesh!: THREE.Mesh;
   private muzzleLight!: THREE.PointLight;
   private readonly raycaster = new THREE.Raycaster();
@@ -62,10 +75,23 @@ export class Weapon {
       this.gunGroup.add(model);
     }
     this.models[0].visible = true;
+    this.gunGroup.scale.setScalar(0.86);
     this.muzzleLight = new THREE.PointLight(0xffaa33, 0, 5);
     this.muzzleLight.position.set(0, 0.05, -0.5);
     this.gunGroup.add(this.muzzleLight);
     camera.add(this.gunGroup);
+  }
+
+  public setEffects(effects: Effects): void { this.effects = effects; }
+
+  public get reloadProgress(): number {
+    if (!this.isReloading || this.spec.reloadDuration <= 0) return 0;
+    return Math.min(1, Math.max(0, 1 - this.reloadTimer / this.spec.reloadDuration));
+  }
+
+  /** 0..1 visual spread for the dynamic crosshair. */
+  public get visualSpread(): number {
+    return Math.min(1, this.recoilZ * 6 + (this.fireCooldown > 0 ? 0.35 : 0));
   }
 
   public setScene(scene: THREE.Scene): void {
@@ -107,9 +133,9 @@ export class Weapon {
 
   private buildModel(id: string): THREE.Group {
     const g = new THREE.Group();
-    const bodyMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.65 });
-    const slideMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.35, metalness: 0.75 });
-    const darkMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.6, metalness: 0.5 });
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0x3d4c63, roughness: 0.42, metalness: 0.6, emissive: 0x0b1220, emissiveIntensity: 0.6 });
+    const slideMat = new THREE.MeshStandardMaterial({ color: 0x5b6f8c, roughness: 0.32, metalness: 0.72 });
+    const darkMat = new THREE.MeshStandardMaterial({ color: 0x273449, roughness: 0.55, metalness: 0.55 });
     const accent = new THREE.MeshBasicMaterial({
       color: id === 'shotgun' ? 0xf97316 : id === 'sniper' ? 0xef4444 : 0x38bdf8,
     });
@@ -140,9 +166,23 @@ export class Weapon {
     const slide = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.04, 0.38 * scale), slideMat);
     slide.position.set(0, 0.065, -0.01);
     g.add(slide);
-    const sight = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.016, 0.012), accent);
-    sight.position.set(0, 0.095, 0.14 * scale);
+    const sight = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.014, 0.012), accent);
+    sight.position.set(0, 0.079, 0.14 * scale);
     g.add(sight);
+    // Embedded glowing energy core: flush strips in the receiver sides,
+    // replacing the old floating accent cube look.
+    for (const side of [-1, 1]) {
+      const core = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.028, 0.2 * scale), accent);
+      core.position.set(side * 0.044, 0.005, -0.02);
+      g.add(core);
+      const cell = new THREE.Mesh(new THREE.OctahedronGeometry(0.026, 0), accent);
+      cell.scale.set(0.35, 1, 1);
+      cell.position.set(side * 0.046, 0.005, 0.06 * scale);
+      g.add(cell);
+    }
+    const topRail = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.014, 0.3 * scale), darkMat);
+    topRail.position.set(0, 0.092, -0.02);
+    g.add(topRail);
     const barrelLen = id === 'sniper' ? 0.5 : id === 'shotgun' ? 0.34 : id === 'pistol' ? 0.12 : 0.28;
     const barrel = new THREE.Mesh(
       new THREE.CylinderGeometry(id === 'shotgun' ? 0.026 : 0.016, id === 'shotgun' ? 0.026 : 0.018, barrelLen, 12),
@@ -182,6 +222,8 @@ export class Weapon {
     flash.scale.set(1, 1, 1.8);
     flash.visible = false;
     flash.name = 'muzzle';
+    const glow = makeGlowSprite(0xffb703, 0.42, 0.85);
+    flash.add(glow);
     g.add(flash);
     return g;
   }
@@ -214,7 +256,7 @@ export class Weapon {
     targetMeshes: THREE.Object3D[],
     obstacleMeshes: THREE.Object3D[]
   ): FireResult {
-    const none: FireResult = { fired: false, hitTargetMesh: null, hitTargetMeshes: [], hitPoint: null };
+    const none: FireResult = { fired: false, hitTargetMesh: null, hitTargetMeshes: [], hitPoint: null, hitDetails: [], dryFire: false };
     if (this.isReloading || this.fireCooldown > 0) return none;
 
     if (this.isKnife) {
@@ -240,12 +282,15 @@ export class Weapon {
       return {
         fired: true, hitTargetMesh,
         hitTargetMeshes: hitTargetMesh ? [hitTargetMesh] : [], hitPoint,
+        hitDetails: hitTargetMesh && hitPoint
+          ? [{ mesh: hitTargetMesh, point: hitPoint, weak: hits[0].object.name === 'weak-core' }] : [],
+        dryFire: false,
       };
     }
 
     if (this.ammo <= 0) {
-      this.startReload();
-      return none;
+      const started = this.startReload();
+      return { ...none, dryFire: !started };
     }
     this.ammoByWeapon[this.currentIndex] -= 1;
     this.fireCooldown = this.spec.fireInterval;
@@ -262,7 +307,11 @@ export class Weapon {
 
     const targetSet = new Set(targetMeshes);
     const hitMeshes: THREE.Object3D[] = [];
+    const hitDetails: HitDetail[] = [];
     let hitPoint: THREE.Vector3 | null = null;
+    const muzzleWorld = new THREE.Vector3();
+    if (flash) flash.getWorldPosition(muzzleWorld);
+    else camera.getWorldPosition(muzzleWorld);
     for (let pellet = 0; pellet < this.spec.pellets; pellet++) {
       const ndc = new THREE.Vector2(
         (Math.random() - 0.5) * 2 * this.spec.spread * 10,
@@ -270,24 +319,43 @@ export class Weapon {
       if (pellet === 0 && this.spec.pellets === 1) ndc.set(0, 0);
       this.raycaster.setFromCamera(ndc, camera);
       const intersects = this.raycaster.intersectObjects([...targetMeshes, ...obstacleMeshes], true);
+      const endPoint = intersects.length > 0
+        ? intersects[0].point.clone()
+        : this.raycaster.ray.at(90, new THREE.Vector3());
+      // Tracer for the centre pellet / a couple of shotgun pellets only,
+      // so full-auto fire stays readable and cheap.
+      if (this.effects && (pellet === 0 || pellet % 3 === 0)) {
+        this.effects.tracer(muzzleWorld, endPoint,
+          this.spec.id === 'sniper' ? 0x7dd3fc : 0xffe08a);
+      }
       if (intersects.length === 0) continue;
       const first = intersects[0];
       if (!hitPoint) hitPoint = first.point.clone();
       let curr: THREE.Object3D | null = first.object;
+      let hitThisPellet = false;
       while (curr) {
         if (targetSet.has(curr)) {
-          if (!hitMeshes.includes(curr)) hitMeshes.push(curr);
+          hitThisPellet = true;
+          if (!hitMeshes.includes(curr)) {
+            hitMeshes.push(curr);
+            hitDetails.push({
+              mesh: curr, point: first.point.clone(),
+              weak: first.object.name === 'weak-core',
+            });
+          }
           break;
         }
         curr = curr.parent;
       }
-      this.spawnImpact(first.point.clone(), hitMeshes.length > 0);
+      this.spawnImpact(first.point.clone(), hitThisPellet);
     }
     return {
       fired: true,
       hitTargetMesh: hitMeshes[0] ?? null,
       hitTargetMeshes: hitMeshes,
       hitPoint,
+      hitDetails,
+      dryFire: false,
     };
   }
 
@@ -298,6 +366,7 @@ export class Weapon {
     mesh.position.copy(point);
     this.scene.add(mesh);
     this.impacts.push({ mesh, life: 0.14 });
+    this.effects?.sparks(point, isTargetHit ? 0xff8fab : 0xffd166);
   }
 
   public update(dt: number, isMoving: boolean): boolean {
@@ -325,8 +394,8 @@ export class Weapon {
     const time = performance.now() * 0.008;
     const bobX = isMoving ? Math.cos(time) * 0.008 : 0;
     const bobY = isMoving ? Math.abs(Math.sin(time)) * 0.008 : 0;
-    const reloadTilt = this.isReloading ? -0.45 : 0;
-    const reloadDrop = this.isReloading ? -0.07 : 0;
+    const reloadTilt = this.isReloading ? -0.55 * Math.sin(this.reloadProgress * Math.PI) : 0;
+    const reloadDrop = this.isReloading ? -0.09 * Math.sin(this.reloadProgress * Math.PI) : 0;
 
     // Knife swing arc + weapon-switch raise animation.
     let swingX = 0;
@@ -346,9 +415,10 @@ export class Weapon {
       switchDrop = Math.sin((this.switchTimer / 0.22) * Math.PI) * 0.16;
     }
 
+    const aimK = this.aiming && !this.isKnife ? 1 : 0;
     this.gunGroup.position.set(
-      this.basePos.x + bobX + swingX,
-      this.basePos.y - bobY + reloadDrop - switchDrop,
+      this.basePos.x * (1 - aimK * 0.92) + bobX * (1 - aimK * 0.7) + swingX,
+      this.basePos.y + aimK * 0.085 - bobY * (1 - aimK * 0.7) + reloadDrop - switchDrop,
       this.basePos.z + this.recoilZ
     );
     this.gunGroup.rotation.set(

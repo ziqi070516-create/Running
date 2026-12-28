@@ -8,6 +8,7 @@ export interface TouchCallbacks {
   onSwitch: () => void;
   onGrapple: () => void;
   onPush: () => void;
+  onAim: (held: boolean) => void;
 }
 
 export class TouchControls {
@@ -28,6 +29,7 @@ export class TouchControls {
   private readonly btnSwitch = document.getElementById('btn-switch') as HTMLButtonElement;
   private readonly btnGrapple = document.getElementById('btn-grapple') as HTMLButtonElement;
   private readonly btnPush = document.getElementById('btn-push') as HTMLButtonElement;
+  private readonly btnAim = document.getElementById('btn-aim') as HTMLButtonElement;
 
   private readonly callbacks: TouchCallbacks;
   private readonly maxRadius = 42;
@@ -67,7 +69,9 @@ export class TouchControls {
     this.isSprinting = false;
     this.joystickKnob.style.transform = 'translate(-50%, -50%)';
     this.btnFire.classList.remove('active');
+    this.btnAim?.classList.remove('active');
     this.callbacks.onFireEnd();
+    this.callbacks.onAim(false);
   }
 
   private bindEvents(): void {
@@ -241,6 +245,20 @@ export class TouchControls {
       e.preventDefault();
       this.callbacks.onPush();
     });
+    // Hold-to-aim (ADS / sniper scope), mirrors right mouse button.
+    const startAim = (e: TouchEvent) => {
+      e.preventDefault();
+      this.btnAim.classList.add('active');
+      this.callbacks.onAim(true);
+    };
+    const endAim = (e: TouchEvent) => {
+      e.preventDefault();
+      this.btnAim.classList.remove('active');
+      this.callbacks.onAim(false);
+    };
+    this.btnAim.addEventListener('touchstart', startAim, { passive: false });
+    this.btnAim.addEventListener('touchend', endAim, { passive: false });
+    this.btnAim.addEventListener('touchcancel', endAim, { passive: false });
   }
 
   private updateJoystick(clientX: number, clientY: number): void {

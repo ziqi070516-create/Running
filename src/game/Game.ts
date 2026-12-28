@@ -8,6 +8,15 @@ import { TouchControls } from './TouchControls';
 import { Net } from './Net';
 import { buildNameSprite } from './Nailong';
 import { buildCharacter, type CharacterId } from './Characters';
+import { Effects } from './Effects';
+import { Sound } from './Sound';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+
+type QualitySetting = 'auto' | 'high' | 'medium' | 'low';
+type QualityTier = 'high' | 'medium' | 'low';
 
 type GameState = 'menu' | 'playing' | 'paused' | 'gameover';
 
@@ -54,28 +63,66 @@ export class Game {
   // Last mouse position for hover-look (pointer-lock fallback, e.g.
   // iPad Safari which has no Pointer Lock API at all).
   private mouseLastPos: { x: number; y: number } | null = null;
+  private readonly effects: Effects;
+  private readonly sound = new Sound();
+  private readonly composer: EffectComposer;
+  private readonly renderPass: RenderPass;
+  private readonly bloomPass: UnrealBloomPass;
+  private qualitySetting: QualitySetting = 'auto';
+  private qualityTier: QualityTier = 'high';
+  private touchOverride: 'auto' | 'on' | 'off' = 'auto';
+  private points = 0;
+  private combo = 0;
+  private comboTimer = 0;
+  private aiming = false;
+  private currentFov = 75;
+  private grappleLine: THREE.Line | null = null;
+  private respawning = false;
+  private pendingLevel = 0;
+  private pendingLevelTimer = 0;
+  private restartArmed = false;
+  private wasGrounded = true;
+  private prevVelY = 0;
+  private fpsFrames = 0;
+  private fpsTime = 0;
+  private autoTierIndex = -1; // 0 high, 1 medium, 2 low (auto mode)
+  private onlineOverlay = false; // online pause overlay: timers keep running
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
 
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 0.98;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(
       75,
       window.innerWidth / window.innerHeight,
       0.08,
-      260
+      560
     );
     this.scene.add(this.camera);
 
     this.world = new World(this.scene);
     this.player = new Player(this.camera, this.world.halfSize);
+    this.player.onJump = () => this.sound.jump();
+    this.effects = new Effects(this.scene);
     this.weapon = new Weapon(this.camera, this.scene);
+    this.weapon.setEffects(this.effects);
+    // Post-processing: bloom for neon glow (quality-gated).
+    this.composer = new EffectComposer(this.renderer);
+    this.renderPass = new RenderPass(this.scene, this.camera);
+    this.composer.addPass(this.renderPass);
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(window.innerWidth / 2, window.innerHeight / 2), 0.55, 0.75, 0.82);
+    this.composer.addPass(this.bloomPass);
+    this.composer.addPass(new OutputPass());
     this.targets = new TargetManager(this.scene);
     this.ui = new UI();
     this.touchControls = new TouchControls({
@@ -98,9 +145,7 @@ export class Game {
         }
       },
       onReload: () => {
-        if (this.state === 'playing' && this.weapon.startReload()) {
-          this.syncUI();
-        }
+        if (this.state === 'playing') this.startReloadWithSound();
       },
       onPause: () => {
         if (this.state === 'playing') {
@@ -116,15 +161,142 @@ export class Game {
       onPush: () => {
         if (this.state === 'playing') this.tryPush();
       },
+      onAim: (held) => {
+        if (this.state === 'playing' && !this.onlineOverlay) this.aiming = held;
+      },
     });
 
+    this.loadSettings();
     this.resetGame();
     this.syncUI();
     this.ui.showMenu('start');
+    this.updateLevelButtons();
 
     this.bindEvents();
+    this.setupSettingsUI();
     this.setupOnline();
     this.loop();
+  }
+
+
+  private loadSettings(): void {
+    try {
+      const sens = Number(localStorage.getItem('parkour-sensitivity') || 1);
+      if (sens >= 0.3 && sens <= 2.5) this.player.sensitivityMultiplier = sens;
+      const q = localStorage.getItem('parkour-quality');
+      if (q === 'high' || q === 'medium' || q === 'low' || q === 'auto') this.qualitySetting = q;
+      const t = localStorage.getItem('parkour-touch');
+      if (t === 'on' || t === 'off' || t === 'auto') this.touchOverride = t;
+    } catch { /* storage unavailable */ }
+    this.applyQuality();
+  }
+
+  private detectQualityTier(): QualityTier {
+    const coarse = window.matchMedia('(pointer: coarse)').matches;
+    const cores = navigator.hardwareConcurrency || 8;
+    if (coarse && Math.min(window.innerWidth, window.innerHeight) < 500) return 'medium';
+    if (cores <= 4) return 'medium';
+    return 'high';
+  }
+
+  private applyQuality(): void {
+    if (this.qualitySetting === 'auto') {
+      if (this.autoTierIndex < 0) {
+        this.autoTierIndex = ['high', 'medium', 'low'].indexOf(this.detectQualityTier());
+      }
+      this.qualityTier = (['high', 'medium', 'low'] as QualityTier[])[this.autoTierIndex];
+    } else {
+      this.qualityTier = this.qualitySetting;
+    }
+    const dpr = window.devicePixelRatio || 1;
+    const ratio = this.qualityTier === 'high' ? Math.min(dpr, 2)
+      : this.qualityTier === 'medium' ? Math.min(dpr, 1.5) : 1;
+    this.renderer.setPixelRatio(ratio);
+    this.composer.setPixelRatio(ratio);
+    this.composer.setSize(window.innerWidth, window.innerHeight);
+    this.bloomPass.enabled = this.qualityTier !== 'low';
+    this.bloomPass.strength = this.qualityTier === 'high' ? 0.55 : 0.38;
+    this.renderer.shadowMap.enabled = this.qualityTier !== 'low';
+    this.world.setShadowQuality(this.qualityTier === 'high' ? 2048 : 1024,
+      this.qualityTier !== 'low');
+    this.effects.particleScale = this.qualityTier === 'high' ? 1
+      : this.qualityTier === 'medium' ? 0.65 : 0.35;
+  }
+
+  private setupSettingsUI(): void {
+    const sens = document.getElementById('setting-sensitivity') as HTMLInputElement | null;
+    const sensValue = document.getElementById('sens-value');
+    if (sens) {
+      sens.value = String(this.player.sensitivityMultiplier);
+      if (sensValue) sensValue.textContent = this.player.sensitivityMultiplier.toFixed(1);
+      sens.addEventListener('input', () => {
+        this.player.sensitivityMultiplier = Number(sens.value);
+        if (sensValue) sensValue.textContent = Number(sens.value).toFixed(1);
+        try { localStorage.setItem('parkour-sensitivity', sens.value); } catch { /* ignore */ }
+      });
+    }
+    const quality = document.getElementById('setting-quality') as HTMLSelectElement | null;
+    if (quality) {
+      quality.value = this.qualitySetting;
+      quality.addEventListener('change', () => {
+        this.qualitySetting = quality.value as QualitySetting;
+        this.autoTierIndex = -1;
+        try { localStorage.setItem('parkour-quality', quality.value); } catch { /* ignore */ }
+        this.applyQuality();
+        this.ui.showToast(`画质：${quality.selectedOptions[0]?.textContent ?? quality.value}`);
+      });
+    }
+    const touch = document.getElementById('setting-touch') as HTMLSelectElement | null;
+    if (touch) {
+      touch.value = this.touchOverride;
+      touch.addEventListener('change', () => {
+        this.touchOverride = touch.value as 'auto' | 'on' | 'off';
+        try { localStorage.setItem('parkour-touch', touch.value); } catch { /* ignore */ }
+      });
+    }
+    const soundSel = document.getElementById('setting-sound') as HTMLSelectElement | null;
+    if (soundSel) {
+      soundSel.value = this.sound.enabled ? 'on' : 'off';
+      soundSel.addEventListener('change', () => this.sound.setEnabled(soundSel.value === 'on'));
+    }
+  }
+
+  private get comboMultiplier(): number {
+    return Math.min(3, 1 + Math.max(0, this.combo - 1) * 0.5);
+  }
+
+  private addScore(base: number, label: string, weak = false): void {
+    const gained = Math.round(base * this.comboMultiplier);
+    this.points += gained;
+    this.ui.scorePopup(`${label} +${gained}`, weak);
+    this.syncUI();
+  }
+
+  private startReloadWithSound(): void {
+    if (this.weapon.startReload()) {
+      this.sound.reloadStart();
+      this.ui.showToast('♻️ 换弹中…');
+      this.syncUI();
+    }
+  }
+
+  private updateLevelButtons(): void {
+    document.querySelectorAll('.level-btn').forEach((btn) => {
+      const el = btn as HTMLButtonElement;
+      const level = Number(el.dataset.level) || 1;
+      const name = el.dataset.name || '';
+      let best = '';
+      try {
+        const time = Number(localStorage.getItem(`parkour-best-time-${level}`) || 0);
+        const rating = Number(localStorage.getItem(`parkour-rating-${level}`) || 0);
+        if (time > 0) {
+          const m = Math.floor(time / 60);
+          const sec = (time - m * 60).toFixed(1).padStart(4, '0');
+          best = `<span class="best">${'★'.repeat(rating)}${'☆'.repeat(Math.max(0, 3 - rating))} ${m}:${sec}</span>`;
+        }
+      } catch { /* storage unavailable */ }
+      el.innerHTML = `第 ${level} 关<br><small>${name}</small>${best}`;
+    });
   }
 
   private bindEvents(): void {
@@ -132,6 +304,7 @@ export class Game {
       this.camera.aspect = window.innerWidth / window.innerHeight;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(window.innerWidth, window.innerHeight);
+      this.composer.setSize(window.innerWidth, window.innerHeight);
     });
 
     // Input mode follows the input actually used, not whether the device
@@ -139,6 +312,17 @@ export class Game {
     // and keyboard must still get pointer lock, mouse look and mouse fire;
     // a finger tap gets the touch controls.
     this.ui.onStartClick((e) => {
+      this.sound.unlock();
+      if (this.onlineOverlay) {
+        this.closeOnlineOverlay();
+        const pt = (e as PointerEvent).pointerType;
+        if (pt === 'touch' || this.shouldShowTouch()) {
+          this.enterPlayingState(this.shouldShowTouch());
+        } else {
+          this.requestPointerLockOrTouch();
+        }
+        return;
+      }
       this.lastPointerType = (e as PointerEvent).pointerType || 'mouse';
       if (this.net.connected && !this.net.isHost && this.state !== 'paused') {
         this.ui.showToast('🐉 等房主点击开始竞速…');
@@ -150,18 +334,26 @@ export class Game {
       if (this.net.connected && this.net.isHost && this.state !== 'paused') {
         const raceId = Date.now();
         this.lastRaceId = raceId;
-        const startMsg = { type: 'start' as const, level: this.level, raceId };
-        this.net.send(startMsg);
+        const sentAt = performance.now();
+        const sendStart = () => this.net.send({
+          type: 'start' as const, level: this.level, raceId,
+          msUntilStart: Math.max(0, 3000 - (performance.now() - sentAt)),
+        });
+        sendStart();
         // MQTT QoS 0 can drop a packet; repeat so the guest reliably
-        // leaves the menu. The guest dedups by raceId.
-        window.setTimeout(() => this.net.send(startMsg), 600);
-        window.setTimeout(() => this.net.send(startMsg), 1400);
+        // leaves the menu. The guest dedups by raceId, and msUntilStart
+        // keeps a late-arriving copy from restarting the countdown late.
+        window.setTimeout(sendStart, 600);
+        window.setTimeout(sendStart, 1400);
+        this.beginCountdown();
+      } else if (!this.net.connected && this.state !== 'paused') {
+        // Single player also gets a proper 3-2-1 start.
         this.beginCountdown();
       }
 
       const pointerType = (e as PointerEvent).pointerType;
       if (pointerType === 'touch' || this.shouldShowTouch()) {
-        this.enterPlayingState(true);
+        this.enterPlayingState(this.shouldShowTouch());
       } else {
         this.requestPointerLockOrTouch();
       }
@@ -170,6 +362,7 @@ export class Game {
     document.addEventListener('pointerlockchange', () => {
       const locked = document.pointerLockElement === this.canvas;
       if (locked) {
+        this.player.lookGraceUntil = performance.now() + 600;
         this.enterPlayingState(false);
       } else if (this.state === 'playing') {
         this.pauseGame();
@@ -178,12 +371,12 @@ export class Game {
 
     document.addEventListener('pointerlockerror', () => {
       if (this.state === 'menu' || this.state === 'paused' || this.state === 'gameover') {
-        this.enterPlayingState(true);
+        this.enterPlayingState(this.shouldShowTouch());
       }
     });
 
     window.addEventListener('mousedown', (e) => {
-      if (e.button !== 0 || this.state !== 'playing') return;
+      if (e.button !== 0 || this.state !== 'playing' || this.onlineOverlay) return;
       // Clicks on UI buttons (pause / fire / jump / reload, menu) are not shots.
       const target = e.target as HTMLElement | null;
       if (target?.closest('button, #menu-overlay, #joystick-zone')) return;
@@ -222,7 +415,17 @@ export class Game {
 
     window.addEventListener('blur', () => {
       this.isFiring = false;
+      this.aiming = false;
       this.mouseLastPos = null;
+    });
+    window.addEventListener('contextmenu', (e) => {
+      if (this.state === 'playing') e.preventDefault();
+    });
+    window.addEventListener('mousedown', (e) => {
+      if (e.button === 2 && this.state === 'playing' && !this.onlineOverlay) this.aiming = true;
+    });
+    window.addEventListener('mouseup', (e) => {
+      if (e.button === 2) this.aiming = false;
     });
 
     // Fullscreen toggle: menu button (also reachable from pause) or F key.
@@ -246,8 +449,42 @@ export class Game {
     document.querySelectorAll('.level-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         (btn as HTMLButtonElement).blur();
-        this.loadLevel(Number((btn as HTMLElement).dataset.level) || 1);
+        this.sound.unlock();
+        if (this.onlineOverlay) { this.ui.showToast('🏁 联机对局中，不能切关'); return; }
+        const level = Number((btn as HTMLElement).dataset.level) || 1;
+        // Mid-run level switch resets progress: require a second tap.
+        if (this.state === 'paused' && level !== this.level && this.pendingLevel !== level) {
+          this.pendingLevel = level;
+          this.pendingLevelTimer = 3;
+          document.querySelectorAll('.level-btn').forEach((b) =>
+            b.classList.toggle('armed', b === btn));
+          this.ui.showToast(`⚠️ 再点一次确认切换到第 ${level} 关（本关进度将重置）`);
+          return;
+        }
+        this.pendingLevel = 0;
+        document.querySelectorAll('.level-btn').forEach((b) => b.classList.remove('armed'));
+        this.loadLevel(level);
       });
+    });
+    const restartBtn = document.getElementById('btn-restart') as HTMLButtonElement | null;
+    restartBtn?.addEventListener('click', () => {
+      restartBtn.blur();
+      if (this.onlineOverlay) { this.ui.showToast('🏁 联机对局中，不能重开'); return; }
+      if (!this.restartArmed) {
+        this.restartArmed = true;
+        restartBtn.textContent = '⚠️ 再点一次确认重新开始（进度重置）';
+        restartBtn.classList.add('confirm');
+        window.setTimeout(() => {
+          this.restartArmed = false;
+          restartBtn.textContent = '↻ 重新开始本关';
+          restartBtn.classList.remove('confirm');
+        }, 3000);
+        return;
+      }
+      this.restartArmed = false;
+      restartBtn.textContent = '↻ 重新开始本关';
+      restartBtn.classList.remove('confirm');
+      this.loadLevel(this.level);
     });
     document.querySelectorAll('.weapon-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -266,13 +503,18 @@ export class Game {
         }
       }
     });
+    let lastWheelSwitch = 0;
     window.addEventListener('wheel', (e) => {
-      if (this.state === 'playing') {
-        this.switchWeapon(this.weapon.currentIndex + (e.deltaY > 0 ? 1 : -1));
-      }
+      if (this.state !== 'playing') return;
+      const now = performance.now();
+      if (now - lastWheelSwitch < 160 || Math.abs(e.deltaY) < 4) return;
+      lastWheelSwitch = now;
+      this.switchWeapon(this.weapon.currentIndex + (e.deltaY > 0 ? 1 : -1));
     }, { passive: true });
     window.addEventListener('keydown', (e) => {
-      if (this.state === 'playing' && !e.repeat) {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      if (this.state === 'playing' && !this.onlineOverlay && !e.repeat) {
         const digit = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'].indexOf(e.code);
         if (digit >= 0) this.switchWeapon(digit);
         if (e.code === 'KeyQ') this.switchWeapon(this.weapon.currentIndex + 1);
@@ -282,10 +524,25 @@ export class Game {
       if (e.code === 'KeyF' && !e.repeat) {
         this.toggleFullscreen();
       }
+      if ((e.code === 'KeyP' || e.code === 'Escape') && !e.repeat &&
+          this.state === 'playing' && this.onlineOverlay) {
+        (document.getElementById('start-btn') as HTMLButtonElement | null)?.click();
+        return;
+      }
+      if (e.code === 'KeyP' && !e.repeat && this.state === 'playing') {
+        if (document.pointerLockElement) document.exitPointerLock();
+        this.pauseGame();
+      }
+      if (e.code === 'Escape' && !e.repeat &&
+          this.state === 'playing' && document.pointerLockElement !== this.canvas) {
+        this.pauseGame();
+      }
     });
 
     window.addEventListener('keydown', (e) => {
-      if (this.state !== 'playing') return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      if (this.state !== 'playing' || this.onlineOverlay) return;
       if (e.code === 'Space') {
         // Fire the jump on keydown itself so a quick tap between frames
         // is not lost, and never let Space re-click a menu button.
@@ -297,11 +554,7 @@ export class Game {
       if (e.code === 'KeyT' && !e.repeat) {
         this.respawnAtCheckpoint(false);
       }
-      if (e.code === 'KeyR') {
-        if (this.weapon.startReload()) {
-          this.syncUI();
-        }
-      }
+      if (e.code === 'KeyR') this.startReloadWithSound();
     });
   }
 
@@ -340,7 +593,7 @@ export class Game {
   private requestPointerLockOrTouch(): void {
     if (typeof this.canvas.requestPointerLock !== 'function') {
       if (this.state === 'menu' || this.state === 'paused' || this.state === 'gameover') {
-        this.enterPlayingState(true);
+        this.enterPlayingState(this.shouldShowTouch());
       }
       return;
     }
@@ -351,7 +604,7 @@ export class Game {
       if (maybePromise && typeof maybePromise.catch === 'function') {
         maybePromise.catch(() => {
           if (this.state === 'menu' || this.state === 'paused' || this.state === 'gameover') {
-            this.enterPlayingState(true);
+            this.enterPlayingState(this.shouldShowTouch());
           }
         });
       }
@@ -362,17 +615,19 @@ export class Game {
           (this.state === 'menu' || this.state === 'paused') &&
           document.pointerLockElement !== this.canvas
         ) {
-          this.enterPlayingState(true);
+          this.enterPlayingState(this.shouldShowTouch());
         }
       }, 350);
     } catch {
       if (this.state === 'menu' || this.state === 'paused' || this.state === 'gameover') {
-        this.enterPlayingState(true);
+        this.enterPlayingState(this.shouldShowTouch());
       }
     }
   }
 
   private shouldShowTouch(): boolean {
+    if (this.touchOverride === 'on') return true;
+    if (this.touchOverride === 'off') return false;
     if (this.lastPointerType === 'touch') return true;
     // Phone/tablet without a fine pointer (mouse): always show buttons,
     // even if we never saw a touch pointerdown (e.g. guest joined and
@@ -384,6 +639,12 @@ export class Game {
 
   private enterPlayingState(showTouch: boolean): void {
     this.state = 'playing';
+    this.player.clearInputs();
+    // Fresh start: always face down the course, whatever synthetic mouse
+    // movement pointer-lock produced while clicking the start button.
+    if (this.countdown > 0 && this.elapsed === 0) {
+      this.player.teleport(this.world.startPos, this.world.startYaw);
+    }
     this.touchMode = showTouch;
     this.mouseLastPos = null;
     // Hide the OS cursor while playing even when pointer lock could not
@@ -407,19 +668,44 @@ export class Game {
 
   private pauseGame(): void {
     this.isFiring = false;
+    this.aiming = false;
+    document.body.classList.remove('scoped');
     this.mouseLastPos = null;
     this.player.clearInputs();
     this.touchControls.hide();
-    if (this.state === 'playing') {
-      this.state = 'paused';
+    if (this.state !== 'playing') return;
+    if (this.net.connected && !this.raceEnded) {
+      // Online: never freeze the race. Show the menu as an overlay while
+      // state stays 'playing', so elapsed/finish countdown keep ticking.
+      this.onlineOverlay = true;
       document.body.classList.remove('playing');
       this.setCursorHidden(false);
+      if (document.pointerLockElement) document.exitPointerLock();
       this.ui.showMenu('paused');
+      this.ui.setMenuText('联机中，计时继续',
+        '对方还在跑，计时不会暂停。点下方按钮回到比赛；对局中不能重开或切关。',
+        '回到比赛');
+      this.setRaceButtonsEnabled(false);
+      return;
     }
+    this.state = 'paused';
+    document.body.classList.remove('playing');
+    this.setCursorHidden(false);
+    this.ui.showMenu('paused');
   }
 
-  private beginCountdown(): void {
-    this.countdown = 3;
+  private closeOnlineOverlay(): void {
+    this.onlineOverlay = false;
+    this.setRaceButtonsEnabled(true);
+  }
+
+  private setRaceButtonsEnabled(enabled: boolean): void {
+    document.querySelectorAll<HTMLButtonElement>('.level-btn, #btn-restart')
+      .forEach((b) => { b.disabled = !enabled; b.classList.toggle('race-locked', !enabled); });
+  }
+
+  private beginCountdown(seconds = 3): void {
+    this.countdown = Math.min(3, Math.max(0, seconds));
     this.lastCountdownShown = -1;
     this.peerFinishTime = null;
     this.finishCountdown = 0;
@@ -427,9 +713,9 @@ export class Game {
     this.raceEnded = false;
   }
 
-  private startFinishCountdown(): void {
+  private startFinishCountdown(seconds = 10): void {
     if (this.finishCountdown > 0 || this.raceEnded) return;
-    this.finishCountdown = 10;
+    this.finishCountdown = Math.min(10, Math.max(0.1, seconds));
     this.lastFinishShown = -1;
   }
 
@@ -480,16 +766,19 @@ export class Game {
         this.remoteTarget.set(msg.x, msg.y, msg.z);
         this.remoteYaw = msg.yaw;
       } else if (msg.type === 'level') {
-        if (!this.net.isHost && msg.level !== this.level && this.state !== 'playing') {
+        // Ignore level changes mid-race, including under the pause overlay.
+        if (!this.net.isHost && msg.level !== this.level &&
+            this.state !== 'playing' && this.state !== 'paused') {
           this.loadLevel(msg.level);
         }
       } else if (msg.type === 'start') {
-        if (msg.raceId && msg.raceId === this.lastRaceId && this.state === 'playing') return;
+        if (msg.raceId && msg.raceId === this.lastRaceId) return; // unconditional dedup
         if (msg.raceId) this.lastRaceId = msg.raceId;
+        this.closeOnlineOverlay();
         if (msg.level !== this.level) this.loadLevel(msg.level);
         this.resetGame();
         this.enterPlayingState(this.shouldShowTouch());
-        this.beginCountdown();
+        this.beginCountdown(msg.msUntilStart !== undefined ? msg.msUntilStart / 1000 : 3);
       } else if (msg.type === 'push') {
         if (this.state === 'playing' && this.countdown <= 0) {
           this.player.applyPush(msg.dx, msg.dz, msg.power);
@@ -501,7 +790,8 @@ export class Game {
         if (this.finished) {
           this.endRace(); // both finished
         } else if (this.state === 'playing') {
-          this.startFinishCountdown();
+          this.startFinishCountdown(
+            msg.msUntilEnd !== undefined ? msg.msUntilEnd / 1000 : 10);
           this.ui.showToast(`🐉 对方已冲线（${msg.time.toFixed(1)}秒）！10 秒内冲线！`);
         }
       }
@@ -597,6 +887,7 @@ export class Game {
     const len = Math.hypot(px, pz) || 1;
     px /= len; pz /= len;
     const power = 10.5;
+    this.sound.push();
     this.net.send({ type: 'push', dx: px, dz: pz, power });
     this.remotePushTilt = 1;
     this.ui.showToast('🫸 推！');
@@ -604,11 +895,19 @@ export class Game {
 
   private loadLevel(level: number): void {
     this.level = level;
+    const oldScene = this.scene;
+    oldScene.remove(this.camera);
+    if (this.remoteAvatar) oldScene.remove(this.remoteAvatar);
+    this.grappleLine = null;
     this.scene = new THREE.Scene();
     this.scene.add(this.camera);
     this.world = new World(this.scene, level);
     this.targets = new TargetManager(this.scene, level);
     this.weapon.setScene(this.scene);
+    this.effects.setScene(this.scene);
+    this.renderPass.scene = this.scene;
+    this.applyQuality();
+    World.disposeScene(oldScene);
     if (this.remoteAvatar) this.scene.add(this.remoteAvatar);
     if (this.net.connected && this.net.isHost) {
       this.net.send({ type: 'level', level });
@@ -625,9 +924,10 @@ export class Game {
       '传送迷宫（长路线）', '终极试炼（超长路线）', '冰封滑道', '传送带工厂',
       '升降电梯塔', '风扇升空', '霓虹夜市', '熔火之心', '王者之路'];
     this.ui.showToast(`第 ${level} 关：${levelNames[level] ?? ''}`);
+    this.updateLevelButtons();
   }
 
-  private tryGrapple(): void {
+  private findGrappleAnchor(): THREE.Vector3 | null {
     const pos = this.player.position;
     const forward = new THREE.Vector3();
     this.camera.getWorldDirection(forward);
@@ -636,17 +936,45 @@ export class Game {
     for (const anchor of this.world.grappleAnchors) {
       const to = new THREE.Vector3().subVectors(anchor, pos);
       const dist = to.length();
-      if (dist > 30 || dist < 2) continue;
+      if (dist > 32 || dist < 2) continue;
       const score = to.normalize().dot(forward);
-      if (score > 0.72 && score > bestScore) {
+      if (score > 0.7 && score > bestScore) {
         bestScore = score;
         best = anchor;
       }
     }
+    return best;
+  }
+
+  private tryGrapple(): void {
+    const best = this.findGrappleAnchor();
     if (best) {
       this.player.startGrapple(best);
+      this.sound.grapple();
+      this.effects.burst(best, 0xfacc15, 12, 2.6, false, 2);
       this.ui.showToast('🪝 抓钩！');
+      // Visible rope while grappling.
+      this.clearGrappleLine();
+      const geo = new THREE.BufferGeometry().setFromPoints([
+        this.player.position.clone().add(new THREE.Vector3(0, 1.4, 0)), best.clone(),
+      ]);
+      this.grappleLine = new THREE.Line(geo, new THREE.LineBasicMaterial({
+        color: 0xfde68a, transparent: true, opacity: 0.95,
+      }));
+      this.scene.add(this.grappleLine);
+    } else {
+      this.sound.grappleFail();
+      this.ui.showToast(this.world.grappleAnchors.length > 0
+        ? '🪝 没有瞄准金色锚点' : '🪝 本关没有抓钩锚点');
     }
+  }
+
+  private clearGrappleLine(): void {
+    if (!this.grappleLine) return;
+    this.scene.remove(this.grappleLine);
+    this.grappleLine.geometry.dispose();
+    (this.grappleLine.material as THREE.Material).dispose();
+    this.grappleLine = null;
   }
 
   private switchWeapon(index: number): void {
@@ -657,6 +985,7 @@ export class Game {
           Number((btn as HTMLElement).dataset.weapon) === this.weapon.currentIndex);
       });
       this.ui.showToast(this.weapon.spec.name);
+      this.sound.switchWeapon();
       this.syncUI();
     }
   }
@@ -667,6 +996,11 @@ export class Game {
     this.checkpointIndex = -1;
     this.starsCollected = 0;
     this.falls = 0;
+    this.points = 0;
+    this.combo = 0;
+    this.comboTimer = 0;
+    this.respawning = false;
+    this.clearGrappleLine();
     this.finished = false;
     this.finishCountdown = 0;
     this.lastFinishShown = -1;
@@ -680,18 +1014,27 @@ export class Game {
   }
 
   private respawnAtCheckpoint(penalty: boolean): void {
+    if (this.respawning) return;
+    this.respawning = true;
     if (penalty) {
       this.elapsed += 3;
       this.falls += 1;
+      this.combo = 0;
+      this.sound.fall();
       this.ui.flashDamage();
-      this.ui.showToast('掉下去了！回到检查点，罚时 +3 秒');
+      this.ui.showToast('💀 掉下去了！回到检查点，罚时 +3 秒');
     }
-    if (this.checkpointIndex >= 0) {
-      const cp = this.world.checkpoints[this.checkpointIndex];
-      this.player.teleport(cp.position, cp.yaw);
-    } else {
-      this.player.teleport(this.world.startPos, this.world.startYaw);
-    }
+    this.ui.fadeThrough(() => {
+      if (this.checkpointIndex >= 0) {
+        const cp = this.world.checkpoints[this.checkpointIndex];
+        this.player.teleport(cp.position, cp.yaw);
+      } else {
+        this.player.teleport(this.world.startPos, this.world.startYaw);
+      }
+      this.clearGrappleLine();
+      this.respawning = false;
+      this.syncUI();
+    });
   }
 
   private finishRun(): void {
@@ -700,10 +1043,14 @@ export class Game {
       // Online: stay in the world, freeze my clock, start the 10s
       // end-of-race countdown. Level ends when it expires or when
       // both racers have finished.
-      const finishMsg = { type: 'finish' as const, time: this.elapsed };
-      this.net.send(finishMsg);
-      window.setTimeout(() => this.net.send(finishMsg), 600);
-      window.setTimeout(() => this.net.send(finishMsg), 1400);
+      const sentAt = performance.now();
+      const sendFinish = () => this.net.send({
+        type: 'finish' as const, time: this.elapsed,
+        msUntilEnd: Math.max(0, 10000 - (performance.now() - sentAt)),
+      });
+      sendFinish();
+      window.setTimeout(sendFinish, 600);
+      window.setTimeout(sendFinish, 1400);
       if (this.peerFinishTime !== null) {
         this.endRace();
       } else {
@@ -717,6 +1064,7 @@ export class Game {
 
   private endRace(): void {
     if (this.raceEnded) return;
+    this.closeOnlineOverlay();
     this.raceEnded = true;
     this.finishCountdown = 0;
     this.showGameOver();
@@ -737,15 +1085,39 @@ export class Game {
     this.isFiring = false;
     this.touchControls.hide();
     if (document.pointerLockElement) document.exitPointerLock();
+    this.sound.finish();
+    this.effects.burst(this.player.position.clone().add(new THREE.Vector3(0, 2.2, 0)),
+      0xfacc15, 42, 6, true, 5);
+    this.effects.burst(this.player.position.clone().add(new THREE.Vector3(0, 2.6, 0)),
+      0x38bdf8, 30, 5, false, 4);
+    // Rating: stars collected + clean run.
+    const totalStars = Math.max(1, this.world.stars.length);
+    const starRatio = this.starsCollected / totalStars;
+    let rating = 1;
+    if (this.finished && starRatio >= 0.99 && this.falls <= 1) rating = 3;
+    else if (this.finished && starRatio >= 0.5) rating = 2;
+    else if (!this.finished) rating = 0;
     let best = 0;
+    let bestPoints = 0;
     try {
       best = Number(localStorage.getItem(`parkour-best-time-${this.level}`) || 0);
       if (this.finished && (!best || this.elapsed < best)) {
         best = this.elapsed;
         localStorage.setItem(`parkour-best-time-${this.level}`, String(best));
       }
+      bestPoints = Number(localStorage.getItem(`parkour-best-score-${this.level}`) || 0);
+      if (this.points > bestPoints) {
+        bestPoints = this.points;
+        localStorage.setItem(`parkour-best-score-${this.level}`, String(bestPoints));
+      }
+      const prevRating = Number(localStorage.getItem(`parkour-rating-${this.level}`) || 0);
+      if (rating > prevRating) {
+        localStorage.setItem(`parkour-rating-${this.level}`, String(rating));
+      }
     } catch { /* storage unavailable */ }
-    this.ui.showMenu('gameover', this.elapsed, this.starsCollected, best);
+    this.updateLevelButtons();
+    this.ui.showMenu('gameover', this.elapsed, this.starsCollected, best,
+      this.points, rating > 0 ? '★'.repeat(rating) + '☆'.repeat(3 - rating) : '未冲线', bestPoints);
     const nextBtn = document.getElementById('btn-next-level');
     if (nextBtn) {
       nextBtn.classList.toggle('hidden', this.level >= 15);
@@ -754,6 +1126,7 @@ export class Game {
   }
 
   private tryShoot(): void {
+    if (this.countdown > 0) return;
     const result = this.weapon.fire(
       this.camera,
       this.targets.getMeshes(),
@@ -761,19 +1134,36 @@ export class Game {
     );
 
     if (!result.fired) {
+      if (result.dryFire) {
+        this.sound.dryFire();
+        this.startReloadWithSound();
+      }
       this.syncUI();
       return;
     }
+    this.sound.shoot(this.weapon.spec.id);
+    // Light camera kick scaled by weapon recoil.
+    this.player.addShake(this.weapon.spec.recoil * 0.55);
 
-    if (result.hitTargetMeshes.length > 0) {
+    if (result.hitDetails.length > 0) {
       this.ui.flashCrosshair();
-      for (const mesh of result.hitTargetMeshes) {
-        const outcome = this.targets.handleHit(mesh);
+      for (const detail of result.hitDetails) {
+        const outcome = this.targets.handleHit(detail.mesh);
         if (!outcome.destroyed) continue;
+        this.combo += 1;
+        this.comboTimer = 4;
+        this.sound.hit(detail.weak);
+        this.sound.targetBreak();
+        if (outcome.position) {
+          this.effects.burst(outcome.position, detail.weak ? 0xffffff : 0xf43f5e, 26, 5.2, true, 8);
+          this.effects.burst(outcome.position, 0xfacc15, 14, 3.6, false, 5);
+        }
+        this.addScore(detail.weak ? 250 : 100, detail.weak ? '🎯 弱点暴击' : '靶子击爆', detail.weak);
         if (outcome.remainingInGate > 0) {
           this.ui.showToast(`靶子击爆！还剩 ${outcome.remainingInGate} 个升起能量桥`);
         } else {
           this.world.activateBridge(outcome.gateId);
+          this.sound.bridge();
           this.ui.showToast('🌉 能量桥已升起，冲过去！');
         }
       }
@@ -806,7 +1196,9 @@ export class Game {
   private syncUI(): void {
     this.ui.updateStats(this.elapsed, this.checkpointIndex + 1,
       this.world.checkpoints.length, this.starsCollected, this.world.stars.length);
-    this.ui.updateAmmo(this.weapon.ammo, this.weapon.maxAmmo, this.weapon.isReloading);
+    this.ui.updateAmmo(this.weapon.ammo, this.weapon.maxAmmo, this.weapon.isReloading,
+      this.weapon.reloadProgress);
+    this.ui.updateScore(this.points, this.combo, this.comboMultiplier);
     const weaponName = document.getElementById('weapon-name');
     if (weaponName) weaponName.textContent = this.weapon.spec.name;
   }
@@ -815,19 +1207,43 @@ export class Game {
     requestAnimationFrame(this.loop);
 
     const now = performance.now();
-    const dt = Math.min(0.05, (now - this.lastTime) / 1000);
+    // Real elapsed time (capped) so timers/countdown stay correct even
+    // on low-fps devices; physics below substeps to avoid tunnelling.
+    const dt = Math.min(0.25, (now - this.lastTime) / 1000);
     this.lastTime = now;
 
     // World animates even in the menu so the course looks alive behind it.
     const carry = this.world.update(dt, this.player.position, this.player.isGrounded);
     this.targets.update(dt);
+    this.effects.update(dt);
+    if (this.pendingLevelTimer > 0) {
+      this.pendingLevelTimer -= dt;
+      if (this.pendingLevelTimer <= 0) {
+        this.pendingLevel = 0;
+        document.querySelectorAll('.level-btn').forEach((b) => b.classList.remove('armed'));
+      }
+    }
+    // Auto quality: step down if the frame rate stays low.
+    if (this.qualitySetting === 'auto' && this.state === 'playing') {
+      this.fpsFrames += 1;
+      this.fpsTime += dt;
+      if (this.fpsTime >= 4) {
+        const fps = this.fpsFrames / this.fpsTime;
+        this.fpsFrames = 0;
+        this.fpsTime = 0;
+        if (fps < 38 && this.autoTierIndex < 2) {
+          this.autoTierIndex += 1;
+          this.applyQuality();
+        }
+      }
+    }
 
     this.updateRemoteAvatar(dt);
 
     if (this.state === 'playing') {
       // Self-heal: a late network message or stray UI toggle must never
       // leave the start menu or missing touch buttons over a live race.
-      if (this.ui.isMenuVisible()) this.ui.hideMenu();
+      if (!this.onlineOverlay && this.ui.isMenuVisible()) this.ui.hideMenu();
       if (this.touchMode && !this.touchControls.isVisible()) {
         this.touchControls.show();
       }
@@ -838,9 +1254,15 @@ export class Game {
       const shown = Math.ceil(this.countdown);
       if (shown !== this.lastCountdownShown && shown > 0) {
         this.lastCountdownShown = shown;
-        this.ui.showToast(`🐉 ${shown}…`);
+        this.ui.showCountdown(String(shown));
+        this.sound.countdown(false);
       }
-      if (this.countdown <= 0) this.ui.showToast('🏁 出发！');
+      if (this.countdown <= 0) {
+        this.ui.showCountdown('出发！');
+        this.sound.countdown(true);
+        window.setTimeout(() => this.ui.showCountdown(null), 650);
+        this.ui.showToast('🏁 出发！');
+      }
     } else if (this.state === 'playing') {
       if (!this.finished) this.elapsed += dt;
       if (this.finishCountdown > 0 && !this.raceEnded) {
@@ -875,14 +1297,35 @@ export class Game {
           me.z += (dz / dist) * pushOut;
         }
       }
-      this.player.update(dt, this.world.colliders);
-      this.updateParkour();
+      if (this.comboTimer > 0) {
+        this.comboTimer -= dt;
+        if (this.comboTimer <= 0) this.combo = 0;
+      }
+      this.prevVelY = this.player.velocity.y;
+      this.wasGrounded = this.player.isGrounded;
+      const steps = Math.min(6, Math.max(1, Math.ceil(dt / (1 / 60))));
+      for (let i = 0; i < steps; i++) {
+        this.player.update(dt / steps, this.world.colliders);
+        this.updateParkour();
+        if (this.respawning) break;
+      }
+      if (!this.wasGrounded && this.player.isGrounded && this.prevVelY < -4) {
+        this.sound.land();
+        this.player.addShake(0.08);
+      }
+      this.updateAimAndCamera(dt);
+      this.updateIndicatorAndPrompt();
 
       if (this.isFiring) this.tryShoot();
 
       const isMoving =
         Math.abs(this.player.velocity.x) > 0.2 || Math.abs(this.player.velocity.z) > 0.2;
-      this.weapon.update(dt, isMoving && this.player.isGrounded);
+      if (this.weapon.update(dt, isMoving && this.player.isGrounded)) {
+        this.sound.reloadDone();
+      }
+      this.ui.setCrosshairSpread(
+        this.weapon.visualSpread + (isMoving && !this.player.isGrounded ? 0.25 : 0),
+        this.findGrappleAnchor() !== null);
       this.syncUI();
     }
 
@@ -899,10 +1342,64 @@ export class Game {
       }
     }
 
-    this.renderer.render(this.scene, this.camera);
+    if (this.bloomPass.enabled) this.composer.render();
+    else this.renderer.render(this.scene, this.camera);
   };
 
+
+  private updateAimAndCamera(dt: number): void {
+    const scoped = this.aiming && this.weapon.spec.id === 'sniper';
+    this.weapon.aiming = this.aiming;
+    this.player.aimSensitivityScale = scoped ? 0.32 : this.aiming ? 0.62 : 1;
+    document.body.classList.toggle('scoped', scoped);
+    const sprinting = this.player.isSprinting &&
+      Math.hypot(this.player.velocity.x, this.player.velocity.z) > 7;
+    const targetFov = scoped ? 34 : this.aiming ? 62 : sprinting ? 83 : 75;
+    this.currentFov += (targetFov - this.currentFov) * Math.min(1, dt * 10);
+    if (Math.abs(this.camera.fov - this.currentFov) > 0.01) {
+      this.camera.fov = this.currentFov;
+      this.camera.updateProjectionMatrix();
+    }
+    const lines = document.getElementById('speed-lines');
+    if (lines) lines.style.opacity = sprinting && !this.aiming ? '1' : '0';
+    // Grapple rope follows the player.
+    if (this.grappleLine) {
+      if (!this.player.grappleTarget) this.clearGrappleLine();
+      else {
+        const attr = this.grappleLine.geometry.getAttribute('position') as THREE.BufferAttribute;
+        attr.setXYZ(0, this.player.position.x, this.player.position.y + 1.4, this.player.position.z);
+        attr.setXYZ(1, this.player.grappleTarget.x, this.player.grappleTarget.y, this.player.grappleTarget.z);
+        attr.needsUpdate = true;
+      }
+    }
+  }
+
+  private updateIndicatorAndPrompt(): void {
+    // Next-target (or finish) direction indicator.
+    const nearest = this.targets.nearestAlive(this.player.position);
+    const goal = nearest?.pos ?? this.world.finishPos.clone().add(new THREE.Vector3(0, 2, 0));
+    const dist = nearest?.dist ?? this.player.position.distanceTo(goal);
+    const projected = goal.clone().project(this.camera);
+    const behind = projected.z > 1;
+    let nx = projected.x;
+    let ny = projected.y;
+    if (behind) { nx = -nx; ny = -1; }
+    const onScreen = !behind && Math.abs(nx) < 0.82 && Math.abs(ny) < 0.78;
+    const cx = (Math.max(-0.92, Math.min(0.92, nx)) * 0.5 + 0.5) * window.innerWidth;
+    const cy = (-Math.max(-0.86, Math.min(0.86, ny)) * 0.5 + 0.5) * window.innerHeight;
+    const angle = Math.atan2(cx - window.innerWidth / 2, -(cy - window.innerHeight / 2)) * 180 / Math.PI;
+    if (dist > 4) {
+      this.ui.showIndicator(cx, cy, onScreen ? 0 : angle, dist, onScreen ? '◆' : '▲');
+    } else {
+      this.ui.hideIndicator();
+    }
+    // Grapple context prompt.
+    const anchor = this.findGrappleAnchor();
+    this.ui.showPrompt(anchor && !this.player.grappleTarget ? '🪝 按 E 抓钩' : null);
+  }
+
   private updateParkour(): void {
+    if (this.respawning) return;
     const pos = this.player.position;
     const dt = 1 / 60;
 
@@ -912,8 +1409,10 @@ export class Game {
       for (const portal of this.world.portals) {
         if (Math.hypot(pos.x - portal.position.x, pos.z - portal.position.z) < 2.3 &&
             Math.abs(pos.y - portal.position.y) < 3.4) {
+          this.effects.burst(pos.clone().add(new THREE.Vector3(0, 1.5, 0)), 0x22d3ee, 22, 3.6, false, 1);
           this.player.teleport(portal.exit, portal.exitYaw);
           this.portalCooldown = 1.2;
+          this.sound.portal();
           this.ui.showToast('🌀 传送！');
           return;
         }
@@ -975,6 +1474,8 @@ export class Game {
         if (Math.hypot(pos.x - pad.x, pos.z - pad.z) < pad.radius &&
             Math.abs(pos.y - pad.topY) < 0.6) {
           this.player.bounce(13.5);
+          this.sound.bounce();
+          this.effects.burst(pos.clone(), 0xec4899, 14, 3, false, 3);
           this.ui.showToast('🌀 弹跳！');
         }
       }
@@ -995,6 +1496,9 @@ export class Game {
         star.taken = true;
         star.mesh.visible = false;
         this.starsCollected += 1;
+        this.sound.star();
+        this.effects.burst(m.clone(), 0xfacc15, 20, 3.4, false, 2.5);
+        this.addScore(50, '⭐ 星星');
         this.ui.showToast(`⭐ 星星 ${this.starsCollected}/${this.world.stars.length}`);
       }
     }
@@ -1006,6 +1510,9 @@ export class Game {
           Math.abs(pos.y - cp.position.y) < 2.5) {
         this.checkpointIndex = i;
         this.world.markCheckpoint(i);
+        this.sound.checkpoint();
+        this.effects.burst(cp.position.clone().add(new THREE.Vector3(0, 1.6, 0)), 0x4ade80, 20, 3.4, false, 2);
+        this.addScore(25, '✅ 检查点');
         this.ui.showToast(`✅ 检查点 ${i + 1} 已激活`);
       }
     });

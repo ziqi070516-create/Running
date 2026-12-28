@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { makeGlowSprite, getGlowTexture } from './Effects';
 
 export interface Checkpoint {
   position: THREE.Vector3;
@@ -83,16 +84,57 @@ export class World {
 
   private readonly scene: THREE.Scene;
   private readonly moving: MovingPlatform[] = [];
+  private dirLight: THREE.DirectionalLight | null = null;
+  private groundTex: THREE.CanvasTexture | null = null;
+  private groundMat: THREE.MeshStandardMaterial | null = null;
+  private readonly pulsingGlows: Array<{ sprite: THREE.Sprite; base: number; phase: number }> = [];
+  private readonly anchorMeshes: THREE.Object3D[] = [];
+  private ambientParticles: THREE.Points | null = null;
+  private ambientBase: Float32Array | null = null;
   private readonly blinking: BlinkPlatform[] = [];
   private readonly bridges: GateBridge[] = [];
   private time = 0;
 
   private readonly matPlatform = new THREE.MeshStandardMaterial({
-    color: 0x334155, roughness: 0.75, metalness: 0.15,
+    color: 0xe2eaf6, roughness: 0.72, metalness: 0.22,
+    map: World.platformTexture('#42557a', '#38bdf8'),
   });
   private readonly matPlatformAlt = new THREE.MeshStandardMaterial({
-    color: 0x475569, roughness: 0.7, metalness: 0.18,
+    color: 0xe8eef8, roughness: 0.66, metalness: 0.25,
+    map: World.platformTexture('#52688f', '#a78bfa'),
   });
+
+  /** Procedural panel texture: brushed noise + glowing seam grid. */
+  private static platformTexture(base: string, seam: string): THREE.CanvasTexture {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 256;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = base;
+    ctx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 2600; i++) {
+      const v = Math.random();
+      ctx.fillStyle = v > 0.5 ? 'rgba(255,255,255,0.05)' : 'rgba(0,0,0,0.09)';
+      ctx.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
+    }
+    ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(4, 4, 248, 248);
+    ctx.strokeStyle = seam;
+    ctx.globalAlpha = 0.5;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(14, 14, 228, 228);
+    ctx.globalAlpha = 0.28;
+    ctx.beginPath();
+    ctx.moveTo(128, 14); ctx.lineTo(128, 242);
+    ctx.moveTo(14, 128); ctx.lineTo(242, 128);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.anisotropy = 8;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
   private readonly matEdge = new THREE.MeshStandardMaterial({
     color: 0x0ea5e9, roughness: 0.4, metalness: 0.3,
     emissive: 0x0284c7, emissiveIntensity: 0.55,
@@ -123,19 +165,172 @@ export class World {
     else if (this.level === 14) this.buildCourse14();
     else if (this.level === 15) this.buildCourse15();
     else this.buildCourse();
+    this.buildSkyDressing();
+    this.buildThemeProps();
+    this.buildAmbientParticles();
+  }
+
+  /** Shadow map size / on-off from the quality setting. */
+  public setShadowQuality(mapSize: number, enabled: boolean): void {
+    if (!this.dirLight) return;
+    this.dirLight.castShadow = enabled;
+    if (enabled && this.dirLight.shadow.mapSize.x !== mapSize) {
+      this.dirLight.shadow.mapSize.set(mapSize, mapSize);
+      if (this.dirLight.shadow.map) {
+        this.dirLight.shadow.map.dispose();
+        this.dirLight.shadow.map = null;
+      }
+    }
+  }
+
+  /** Free GPU resources of a discarded level scene. */
+  public static disposeScene(scene: THREE.Scene): void {
+    scene.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (mesh.geometry) mesh.geometry.dispose();
+      const mat = (mesh as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+      if (Array.isArray(mat)) mat.forEach((m) => { (m as THREE.MeshStandardMaterial).map?.dispose(); m.dispose(); });
+      else if (mat) { (mat as THREE.MeshStandardMaterial).map?.dispose(); mat.dispose(); }
+    });
+  }
+
+  /** Per-level sky palette: [zenith, horizon, fog]. */
+  private skyPalette(): [number, number, number] {
+    const palettes: Record<number, [number, number, number]> = {
+      1: [0x0a1128, 0x4a2c20, 0x1a1220], 2: [0x160b2e, 0x581c87, 0x1e1033],
+      3: [0x04202b, 0x155e75, 0x082f3a], 4: [0x1c0a14, 0x9f1239, 0x2a0f1c],
+      5: [0x1c0d08, 0x5c2e1a, 0x28150c], 6: [0x04141f, 0x0e7490, 0x0a2531],
+      7: [0x12042b, 0x6d28d9, 0x1d0b3d], 8: [0x1a0505, 0x991b1b, 0x2b0d0d],
+      9: [0x0a1a2e, 0x7dd3fc, 0x16324a], 10: [0x1f1503, 0xb45309, 0x2e1f08],
+      11: [0x052e16, 0x15803d, 0x0b3d20], 12: [0x2e1065, 0x7c3aed, 0x3b1a75],
+      13: [0x062626, 0x7e2a4a, 0x102e2c], 14: [0x2a1408, 0x7c3a14, 0x361c0a],
+      15: [0x111827, 0x334155, 0x1f2937],
+    };
+    return palettes[this.level] ?? palettes[1];
   }
 
   private setupEnvironment(): void {
-    const bgs = [0x0b1220, 0x0b1220, 0x160b2e, 0x04202b, 0x1c0a14, 0x200a04, 0x04141f, 0x12042b, 0x1a0505,
-      0x0a1a2e, 0x1f1503, 0x052e16, 0x2e1065, 0x082f2e, 0x331407, 0x111827];
-    const bg = bgs[this.level] ?? 0x0b1220;
-    this.scene.background = new THREE.Color(bg);
-    this.scene.fog = new THREE.Fog(bg, 45, 150);
+    const [zenith, horizon, fog] = this.skyPalette();
+    this.scene.background = new THREE.Color(zenith);
+    this.scene.fog = new THREE.Fog(fog, 42, 165);
+    // Gradient sky dome (shader, follows nothing — big enough for the course).
+    const dome = new THREE.Mesh(
+      new THREE.SphereGeometry(240, 24, 16),
+      new THREE.ShaderMaterial({
+        side: THREE.BackSide, depthWrite: false, fog: false,
+        uniforms: {
+          top: { value: new THREE.Color(zenith) },
+          horizon: { value: new THREE.Color(horizon).lerp(new THREE.Color(0xffffff), 0.04) },
+          bottom: { value: new THREE.Color(fog) },
+        },
+        vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+        fragmentShader: `varying vec3 vP; uniform vec3 top; uniform vec3 horizon; uniform vec3 bottom;
+          void main(){ float h = normalize(vP).y;
+            vec3 c = h > 0.0 ? mix(horizon, top, pow(h, 0.42)) : mix(horizon, bottom, pow(-h, 0.6));
+            gl_FragColor = vec4(c, 1.0); }`,
+      }));
+    dome.position.set(0, 0, -60);
+    this.scene.add(dome);
+  }
+
+  /** Stars, distant silhouettes and floating islets — no empty sky. */
+  private buildSkyDressing(): void {
+    const [, horizon] = this.skyPalette();
+    // Stars
+    const starCount = 700;
+    const positions = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(Math.random() * 0.95); // upper hemisphere bias
+      const r = 225;
+      positions[i * 3] = Math.sin(phi) * Math.cos(theta) * r;
+      positions[i * 3 + 1] = Math.cos(phi) * r * 0.75 + 6;
+      positions[i * 3 + 2] = -60 + Math.sin(phi) * Math.sin(theta) * r;
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({
+      color: 0xe0f2fe, size: 2.2, sizeAttenuation: false, map: getGlowTexture(),
+      transparent: true, opacity: 0.8, fog: false, depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }));
+    this.scene.add(stars);
+    // Moon / planet glow
+    const moon = makeGlowSprite(0xbae6fd, 34, 0.42);
+    moon.position.set(-95, 78, -190);
+    (moon.material as THREE.SpriteMaterial).fog = false;
+    this.scene.add(moon);
+    const moonCore = new THREE.Mesh(
+      new THREE.CircleGeometry(6, 32),
+      new THREE.MeshBasicMaterial({ color: 0xdbeafe, fog: false, transparent: true, opacity: 0.92 }));
+    moonCore.position.copy(moon.position);
+    this.scene.add(moonCore);
+    // Distant mountain / spire silhouettes ringing the course.
+    const silMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(horizon).lerp(new THREE.Color(0x334155), 0.55),
+      roughness: 1, flatShading: true,
+    });
+    for (let i = 0; i < 26; i++) {
+      const angle = (i / 26) * Math.PI * 2 + Math.random() * 0.15;
+      const dist = 125 + Math.random() * 45;
+      const h = 20 + Math.random() * 36;
+      const sx = Math.cos(angle) * dist;
+      const sz = -62 + Math.sin(angle) * dist;
+      // Never block the course sight-line (the -z corridor).
+      if (Math.abs(sx) < 58 && sz < 30) continue;
+      const spire = new THREE.Mesh(
+        new THREE.ConeGeometry(12 + Math.random() * 15, h, 5), silMat);
+      spire.position.set(sx, h / 2 - 9, sz);
+      spire.rotation.y = Math.random() * Math.PI;
+      this.scene.add(spire);
+    }
+    // Far floating islets with neon rims.
+    for (let i = 0; i < 14; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      const x = side * (26 + Math.random() * 34);
+      const y = 4 + Math.random() * 22;
+      const z = 24 - i * 13 - Math.random() * 8;
+      const w = 4 + Math.random() * 6;
+      const isle = new THREE.Mesh(new THREE.BoxGeometry(w, 0.8, w), silMat);
+      isle.position.set(x, y, z);
+      const rim = new THREE.Mesh(new THREE.BoxGeometry(w + 0.1, 0.12, w + 0.1), this.matEdge);
+      rim.position.y = 0.36;
+      isle.add(rim);
+      const under = new THREE.Mesh(
+        new THREE.ConeGeometry(w * 0.4, 3.2, 4), silMat);
+      under.rotation.x = Math.PI; under.rotation.y = Math.PI / 4;
+      under.position.y = -2;
+      isle.add(under);
+      isle.name = 'far-isle';
+      isle.userData.baseY = y;
+      isle.userData.phase = Math.random() * Math.PI * 2;
+      this.scene.add(isle);
+    }
+  }
+
+  /** Drifting embers / dust motes around the course. */
+  private buildAmbientParticles(): void {
+    const count = 260;
+    const positions = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      positions[i * 3] = (Math.random() - 0.5) * 46;
+      positions[i * 3 + 1] = Math.random() * 20 - 2;
+      positions[i * 3 + 2] = 26 - Math.random() * 190;
+    }
+    this.ambientBase = positions.slice();
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const color = this.level === 9 ? 0xe0f2fe : this.level === 13 ? 0xf9a8d4 : 0xffb066;
+    this.ambientParticles = new THREE.Points(geo, new THREE.PointsMaterial({
+      color, size: 0.32, map: getGlowTexture(), transparent: true, opacity: 0.65,
+      blending: THREE.AdditiveBlending, depthWrite: false,
+    }));
+    this.scene.add(this.ambientParticles);
   }
 
   private setupLighting(): void {
-    this.scene.add(new THREE.AmbientLight(0xffffff, 0.35));
-    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x7c2d12, 0.7);
+    this.scene.add(new THREE.AmbientLight(0xffffff, 0.52));
+    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x7c2d12, 0.9);
     hemi.position.set(0, 30, -30);
     this.scene.add(hemi);
     const dir = new THREE.DirectionalLight(0xfff7ed, 1.4);
@@ -150,36 +345,79 @@ export class World {
     dir.shadow.camera.top = 70;
     dir.shadow.camera.bottom = -70;
     dir.shadow.bias = -0.0005;
+    this.dirLight = dir;
     this.scene.add(dir, dir.target);
+    // Neon accent point lights give platforms depth at night.
+    const [, horizon] = this.skyPalette();
+    for (let i = 0; i < 3; i++) {
+      const pt = new THREE.PointLight(i % 2 ? 0x38bdf8 : horizon, 55, 46, 1.8);
+      pt.position.set(i % 2 ? 9 : -9, 9 + i * 2, 4 - i * 52);
+      this.scene.add(pt);
+    }
   }
 
+  /** Themed ground far below: lava / ice sheet / factory floor / market street. */
   private buildLava(): void {
+    const themes: Record<number, { base: string; blobs: string[]; emissive: number; glow: number; grid?: string }> = {
+      9: { base: '#0c2a44', blobs: ['#7dd3fc', '#e0f2fe', '#38bdf8', '#155e75'], emissive: 0x0ea5e9, glow: 0.3 },
+      10: { base: '#1c1408', blobs: ['#92400e', '#f59e0b', '#57534e', '#78350f'], emissive: 0xb45309, glow: 0.3, grid: '#f59e0b' },
+      11: { base: '#06281a', blobs: ['#16a34a', '#4ade80', '#14532d', '#22c55e'], emissive: 0x15803d, glow: 0.32 },
+      12: { base: '#1e1040', blobs: ['#7c3aed', '#a78bfa', '#4c1d95', '#8b5cf6'], emissive: 0x7c3aed, glow: 0.4 },
+      13: { base: '#101820', blobs: ['#134e4a', '#be185d', '#0f766e', '#9d174d'], emissive: 0x0d9488, glow: 0.3, grid: '#f472b6' },
+      3: { base: '#06222e', blobs: ['#0e7490', '#22d3ee', '#164e63', '#0891b2'], emissive: 0x0891b2, glow: 0.4 },
+      7: { base: '#160a33', blobs: ['#6d28d9', '#a78bfa', '#4c1d95', '#7c3aed'], emissive: 0x7c3aed, glow: 0.42 },
+    };
+    const theme = themes[this.level] ??
+      { base: '#38120a', blobs: ['#c2410c', '#ea580c', '#f59e0b', '#7c2d12'], emissive: 0xc2410c, glow: 0.34 };
     const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 256;
+    canvas.width = canvas.height = 512;
     const ctx = canvas.getContext('2d')!;
-    ctx.fillStyle = '#431407';
-    ctx.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 90; i++) {
-      ctx.fillStyle = ['#ea580c', '#f97316', '#facc15', '#9a3412'][i % 4];
-      ctx.globalAlpha = 0.25 + Math.random() * 0.5;
+    ctx.fillStyle = theme.base;
+    ctx.fillRect(0, 0, 512, 512);
+    // Flowing blobs + bright cracks.
+    for (let i = 0; i < 210; i++) {
+      ctx.fillStyle = theme.blobs[i % theme.blobs.length];
+      ctx.globalAlpha = 0.12 + Math.random() * 0.36;
       ctx.beginPath();
-      ctx.ellipse(Math.random() * 256, Math.random() * 256,
-        12 + Math.random() * 42, 5 + Math.random() * 14, Math.random() * 3, 0, Math.PI * 2);
+      ctx.ellipse(Math.random() * 512, Math.random() * 512,
+        16 + Math.random() * 74, 7 + Math.random() * 26, Math.random() * 3, 0, Math.PI * 2);
       ctx.fill();
     }
+    ctx.globalAlpha = 0.8;
+    ctx.strokeStyle = theme.blobs[2];
+    for (let i = 0; i < 26; i++) {
+      ctx.lineWidth = 1 + Math.random() * 2.4;
+      ctx.beginPath();
+      let x = Math.random() * 512; let y = Math.random() * 512;
+      ctx.moveTo(x, y);
+      for (let j = 0; j < 5; j++) { x += (Math.random() - 0.5) * 130; y += (Math.random() - 0.5) * 130; ctx.lineTo(x, y); }
+      ctx.stroke();
+    }
+    if (theme.grid) {
+      ctx.globalAlpha = 0.4;
+      ctx.strokeStyle = theme.grid;
+      ctx.lineWidth = 3;
+      for (let i = 0; i <= 4; i++) {
+        ctx.beginPath(); ctx.moveTo(i * 128, 0); ctx.lineTo(i * 128, 512); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, i * 128); ctx.lineTo(512, i * 128); ctx.stroke();
+      }
+    }
+    ctx.globalAlpha = 1;
     const tex = new THREE.CanvasTexture(canvas);
     tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(16, 16);
-    const lava = new THREE.Mesh(
-      new THREE.PlaneGeometry(260, 260),
-      new THREE.MeshStandardMaterial({
-        map: tex, emissive: 0xea580c, emissiveIntensity: 0.55,
-        emissiveMap: tex, roughness: 1,
-      })
-    );
-    lava.rotation.x = -Math.PI / 2;
-    lava.position.set(0, -4.5, -35);
-    this.scene.add(lava);
+    tex.repeat.set(9, 9);
+    tex.anisotropy = 8;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this.groundTex = tex;
+    this.groundMat = new THREE.MeshStandardMaterial({
+      map: tex, emissive: theme.emissive, emissiveIntensity: theme.glow,
+      emissiveMap: tex, roughness: 0.9, metalness: 0.05,
+    });
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(300, 320), this.groundMat);
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.set(0, -4.5, -60);
+    ground.receiveShadow = true;
+    this.scene.add(ground);
   }
 
   /** Platform whose walkable top surface is at topY. Returns the mesh. */
@@ -276,6 +514,10 @@ export class World {
       }));
     padMesh.position.set(x, topY + 0.04, z);
     this.scene.add(padMesh);
+    const glow = makeGlowSprite(0x38bdf8, 3.0, 0.26);
+    glow.position.copy(ring.position);
+    this.scene.add(glow);
+    this.pulsingGlows.push({ sprite: glow, base: 3.0, phase: x + z });
     this.checkpoints.push({
       position: new THREE.Vector3(x, topY + 0.1, z), yaw, ring, activated: false,
     });
@@ -300,6 +542,8 @@ export class World {
       }));
     mesh.position.set(x, y, z);
     mesh.scale.y = 1.5;
+    const glow = makeGlowSprite(0xfacc15, 1.6, 0.42);
+    mesh.add(glow);
     this.scene.add(mesh);
     this.stars.push({ mesh, taken: false });
   }
@@ -396,7 +640,134 @@ export class World {
       }));
     finishRing.position.set(this.finishPos.x, this.finishPos.y + 2.0, this.finishPos.z);
     finishRing.name = 'finish-ring';
+    const glow = makeGlowSprite(0xfacc15, 5.4, 0.42);
+    glow.position.copy(finishRing.position);
+    this.scene.add(glow);
+    this.pulsingGlows.push({ sprite: glow, base: 5.4, phase: 0 });
     this.scene.add(finishRing);
+  }
+
+
+  /** Low-poly themed dressing beside the course (visual only, no colliders). */
+  private buildThemeProps(): void {
+    const lvl = this.level;
+    const accentColors = [0x38bdf8, 0x38bdf8, 0xa855f7, 0x22d3ee, 0xf43f5e, 0xf97316,
+      0x38bdf8, 0xa78bfa, 0xef4444, 0x7dd3fc, 0xf59e0b, 0x4ade80, 0xa78bfa,
+      0xf472b6, 0xfb923c, 0xfacc15];
+    const accent = accentColors[lvl] ?? 0x38bdf8;
+    const dark = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85, flatShading: true });
+    const glowMat = (c: number, i = 1.1) => new THREE.MeshStandardMaterial({
+      color: c, emissive: c, emissiveIntensity: i, roughness: 0.4 });
+    const add = (mesh: THREE.Mesh, x: number, y: number, z: number) => {
+      mesh.position.set(x, y, z); this.scene.add(mesh); return mesh;
+    };
+
+    if (lvl === 13) {
+      // Neon night market: stalls, lantern strings, glowing signs.
+      const signColors = [0xf472b6, 0x22d3ee, 0xfacc15, 0x4ade80, 0xa78bfa, 0xfb923c];
+      for (let i = 0; i < 9; i++) {
+        const z = 14 - i * 18;
+        const y = Math.min(11, i * 1.6);
+        for (const side of [-1, 1]) {
+          const x = side * (10.5 + (i % 2) * 2);
+          const stall = new THREE.Group();
+          const counter = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.5, 2), dark);
+          counter.position.y = 0.75; stall.add(counter);
+          const roof = new THREE.Mesh(new THREE.BoxGeometry(4.1, 0.18, 3.1),
+            glowMat(signColors[(i + (side > 0 ? 3 : 0)) % signColors.length], 0.34));
+          roof.rotation.z = side * 0.14; roof.position.y = 3.05; stall.add(roof);
+          const awning = new THREE.Mesh(new THREE.BoxGeometry(3.7, 0.1, 1.1),
+            glowMat(signColors[(i + 2) % signColors.length], 0.5));
+          awning.rotation.x = 0.5; awning.position.set(0, 2.62, side > 0 ? -1.5 : 1.5);
+          stall.add(awning);
+          for (const px of [-1.5, 1.5]) {
+            const post = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 2.6, 6), dark);
+            post.position.set(px, 1.3, 0.8); stall.add(post);
+          }
+          const sign = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.7, 0.12),
+            glowMat(signColors[(i * 2 + (side > 0 ? 1 : 0)) % signColors.length], 1.5));
+          sign.position.set(0, 2.35, side > 0 ? -1.05 : 1.05);
+          stall.add(sign);
+          const lantern = makeGlowSprite(0xffb066, 1.9, 0.32);
+          lantern.position.y = 2.2; stall.add(lantern);
+          stall.position.set(x, y, z);
+          stall.rotation.y = side > 0 ? -0.35 : 0.35;
+          this.scene.add(stall);
+        }
+        // Lantern string across the course.
+        for (let j = 0; j <= 8; j++) {
+          const t = j / 8;
+          const lx = -10 + t * 20;
+          const ly = y + 8.5 - Math.sin(t * Math.PI) * 1.6;
+          const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.17, 10, 8),
+            glowMat(signColors[j % signColors.length], 1.0));
+          bulb.scale.y = 1.25;
+          add(bulb, lx, ly, z - 6);
+          if (j % 2 === 0) {
+            const g = makeGlowSprite(signColors[j % signColors.length], 0.8, 0.3);
+            g.position.set(lx, ly, z - 6); this.scene.add(g);
+            this.pulsingGlows.push({ sprite: g, base: 0.8, phase: j });
+          }
+        }
+      }
+      return;
+    }
+
+    // Generic per-theme side dressing along the whole course.
+    for (let i = 0; i < 11; i++) {
+      const z = 16 - i * 16;
+      const y = Math.min(12, i * 1.35);
+      for (const side of [-1, 1]) {
+        const x = side * (13.5 + (i % 3) * 2.6);
+        if (lvl === 9) {
+          // Ice crystals
+          const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(1.5 + (i % 3) * 0.5, 0),
+            new THREE.MeshStandardMaterial({ color: 0xbae6fd, emissive: 0x38bdf8,
+              emissiveIntensity: 0.55, roughness: 0.15, metalness: 0.1, flatShading: true,
+              transparent: true, opacity: 0.92 }));
+          crystal.scale.y = 2.3;
+          crystal.rotation.z = side * 0.18;
+          add(crystal, x, y + 1.6, z);
+        } else if (lvl === 10) {
+          // Factory: crates + pipe + warning light
+          add(new THREE.Mesh(new THREE.BoxGeometry(2.4, 2.4, 2.4),
+            new THREE.MeshStandardMaterial({ color: 0x8a6a42, roughness: 0.85 })), x, y + 1.2, z);
+          const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 5.5, 10),
+            new THREE.MeshStandardMaterial({ color: 0x78716c, roughness: 0.45, metalness: 0.8 }));
+          pipe.rotation.z = Math.PI / 2;
+          add(pipe, x, y + 3.1, z);
+          add(new THREE.Mesh(new THREE.SphereGeometry(0.3, 10, 8), glowMat(0xf59e0b, 1.7)), x, y + 2.75, z);
+        } else if (lvl === 14 || lvl === 5 || lvl === 1 || lvl === 8) {
+          // Volcanic rock spires with lava cracks (glow core)
+          const rock = new THREE.Mesh(new THREE.ConeGeometry(1.7, 5.6, 6),
+            new THREE.MeshStandardMaterial({ color: 0x4a4038, roughness: 1, flatShading: true }));
+          rock.rotation.z = side * 0.12;
+          add(rock, x, y + 2.2, z);
+          add(new THREE.Mesh(new THREE.OctahedronGeometry(0.5, 0), glowMat(0xf97316, 1.6)), x, y + 4.6, z);
+          const g = makeGlowSprite(0xf97316, 3, 0.4);
+          g.position.set(x, y + 4.6, z); this.scene.add(g);
+        } else if (lvl === 11) {
+          // Elevator tower frames
+          const frame = new THREE.Mesh(new THREE.BoxGeometry(0.35, 9, 0.35), dark);
+          add(frame, x, y + 4.5, z);
+          add(new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.35, 0.35), glowMat(accent, 0.9)), x, y + 8.6, z);
+          add(new THREE.Mesh(new THREE.BoxGeometry(1.7, 2.1, 1.7),
+            new THREE.MeshStandardMaterial({ color: 0x14532d, emissive: 0x16a34a, emissiveIntensity: 0.35, roughness: 0.5 })), x, y + 3 + (i % 4), z);
+        } else {
+          // Neon obelisks / pillars for the remaining themes.
+          const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.9, 7.5, 0.9), dark);
+          add(pillar, x, y + 3.2, z);
+          const strip = new THREE.Mesh(new THREE.BoxGeometry(0.16, 6.8, 0.16), glowMat(accent, 1.5));
+          add(strip, x - side * 0.55, y + 3.2, z);
+          const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.55, 0), glowMat(accent, 1.4));
+          orb.name = 'theme-orb';
+          add(orb, x, y + 7.6, z);
+          const g = makeGlowSprite(accent, 3.2, 0.42);
+          g.position.set(x, y + 7.6, z); this.scene.add(g);
+          this.pulsingGlows.push({ sprite: g, base: 3.2, phase: i * 1.3 + (side > 0 ? 2 : 0) });
+        }
+      }
+    }
   }
 
   /** Level 2: blinking platforms + portals. */
@@ -501,13 +872,28 @@ export class World {
       }));
     orb.position.set(x, y, z);
     orb.name = 'grapple-anchor';
+    orb.scale.setScalar(1.35);
+    orb.userData.baseScale = 1.35;
+    const glow = makeGlowSprite(0xfacc15, 3.4, 0.55);
+    orb.add(glow);
     this.scene.add(orb);
+    this.anchorMeshes.push(orb);
+    // Light pillar so the anchor is findable from far away.
+    const pillar = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.16, 0.34, 14, 10, 1, true),
+      new THREE.MeshBasicMaterial({ color: 0xfde68a, transparent: true, opacity: 0.22,
+        blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+    pillar.position.set(x, y - 7, z);
+    this.scene.add(pillar);
     const halo = new THREE.Mesh(
       new THREE.TorusGeometry(0.95, 0.05, 8, 32),
       new THREE.MeshBasicMaterial({ color: 0xfde68a, transparent: true, opacity: 0.7 }));
     halo.position.copy(orb.position);
     halo.name = 'grapple-anchor';
+    halo.scale.setScalar(1.4);
+    halo.userData.baseScale = 1.4;
     this.scene.add(halo);
+    this.anchorMeshes.push(halo);
     this.grappleAnchors.push(new THREE.Vector3(x, y, z));
   }
 
@@ -1095,6 +1481,10 @@ export class World {
       }));
     finishRing.position.set(this.finishPos.x, this.finishPos.y + 2.0, this.finishPos.z);
     finishRing.name = 'finish-ring';
+    const glow = makeGlowSprite(0xfacc15, 5.4, 0.42);
+    glow.position.copy(finishRing.position);
+    this.scene.add(glow);
+    this.pulsingGlows.push({ sprite: glow, base: 5.4, phase: 0 });
     this.scene.add(finishRing);
   }
 
@@ -1161,13 +1551,40 @@ export class World {
       }
     }
     for (const portal of this.portals) portal.ring.rotation.z += dt * 0.8;
-    this.scene.traverse((obj) => {
-      if (obj.name === 'grapple-anchor') obj.rotation.y += dt * 2.4;
-    });
+    for (const anchor of this.anchorMeshes) {
+      anchor.rotation.y += dt * 2.4;
+      const base = (anchor.userData.baseScale as number) || 1.35;
+      anchor.scale.setScalar(base * (1 + Math.sin(this.time * 3.4) * 0.13));
+    }
+    // Animated ground flow + emissive breathing.
+    if (this.groundTex) {
+      this.groundTex.offset.x = (this.time * 0.006) % 1;
+      this.groundTex.offset.y = (this.time * 0.009) % 1;
+    }
+    if (this.groundMat) {
+      this.groundMat.emissiveIntensity += Math.sin(this.time * 1.7) * dt * 0.06;
+      this.groundMat.emissiveIntensity = Math.max(0.18, Math.min(0.75, this.groundMat.emissiveIntensity));
+    }
+    for (const g of this.pulsingGlows) {
+      g.sprite.scale.setScalar(g.base * (1 + Math.sin(this.time * 2.6 + g.phase) * 0.14));
+    }
+    if (this.ambientParticles && this.ambientBase) {
+      const attr = this.ambientParticles.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const arr = attr.array as Float32Array;
+      for (let i = 0; i < arr.length; i += 3) {
+        arr[i] = this.ambientBase[i] + Math.sin(this.time * 0.5 + i) * 1.4;
+        arr[i + 1] = this.ambientBase[i + 1] + Math.sin(this.time * 0.8 + i * 0.7) * 0.9;
+      }
+      attr.needsUpdate = true;
+    }
     this.scene.traverse((obj) => {
       if (obj.name === 'wind-streak') {
         obj.position.x += dt * 6;
         if (obj.position.x > 14) obj.position.x = -14;
+      } else if (obj.name === 'far-isle') {
+        obj.position.y = obj.userData.baseY + Math.sin(this.time * 0.45 + obj.userData.phase) * 0.8;
+      } else if (obj.name === 'theme-orb') {
+        obj.rotation.y += dt * 1.8;
       }
     });
     for (const star of this.stars) {

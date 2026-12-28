@@ -4,8 +4,8 @@ import Peer, { type DataConnection } from 'peerjs';
 export type NetMessage =
   | { type: 'hello'; name: string; character?: string }
   | { type: 'state'; x: number; y: number; z: number; yaw: number; level: number; elapsed: number }
-  | { type: 'start'; level: number; raceId?: number }
-  | { type: 'finish'; time: number }
+  | { type: 'start'; level: number; raceId?: number; msUntilStart?: number }
+  | { type: 'finish'; time: number; msUntilEnd?: number }
   | { type: 'level'; level: number }
   | { type: 'push'; dx: number; dz: number; power: number }
   | { type: 'bye' };
@@ -133,6 +133,7 @@ export class Net {
       if (msg.character) this.peerCharacter = msg.character;
       if (!this.peerSeen) {
         this.peerSeen = true;
+        if (this.helloTimer) { clearInterval(this.helloTimer); this.helloTimer = null; }
         this.setStatus('connected', '已连接！');
         this.send({ type: 'hello', name: this.myName, character: this.myCharacter });
         this.onConnected();

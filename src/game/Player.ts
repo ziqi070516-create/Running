@@ -17,6 +17,14 @@ export class Player {
   public yaw = 0;
   private pitch = 0;
   private readonly sensitivity = 0.0022;
+  /** User-adjustable multiplier (settings slider, persisted by Game). */
+  public sensitivityMultiplier = 1;
+  /** Extra look damping while aiming down sights / scoped. */
+  public aimSensitivityScale = 1;
+  public isSprinting = false;
+  public onJump: (() => void) | null = null;
+  /** Ignore synthetic mouse jumps right after pointer lock engages. */
+  public lookGraceUntil = 0;
 
   private readonly walkSpeed = 6.5;
   private readonly sprintSpeed = 10.5;
@@ -63,6 +71,8 @@ export class Player {
 
   private bindEvents(): void {
     window.addEventListener('keydown', (e) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
       // Stop Space from scrolling or re-triggering a focused menu button.
       if (e.code === 'Space') e.preventDefault();
       this.keys.add(e.code);
@@ -75,13 +85,16 @@ export class Player {
     });
     document.addEventListener('mousemove', (e) => {
       if (document.pointerLockElement === null) return;
+      if (performance.now() < this.lookGraceUntil) return;
+      if (Math.abs(e.movementX) > 260 || Math.abs(e.movementY) > 260) return;
       this.applyLookDelta(e.movementX, e.movementY, 1);
     });
   }
 
   public applyLookDelta(dx: number, dy: number, scale = 1.6): void {
-    this.yaw -= dx * this.sensitivity * scale;
-    this.pitch -= dy * this.sensitivity * scale;
+    const k = this.sensitivity * scale * this.sensitivityMultiplier * this.aimSensitivityScale;
+    this.yaw -= dx * k;
+    this.pitch -= dy * k;
     const maxPitch = Math.PI / 2 - 0.05;
     this.pitch = Math.max(-maxPitch, Math.min(maxPitch, this.pitch));
   }
@@ -101,6 +114,7 @@ export class Player {
   }
 
   private doJump(): void {
+    this.onJump?.();
     this.velocity.y = this.jumpSpeed * (this.gravityScale < 1 ? 0.82 : 1);
     this.isGrounded = false;
     this.jumpBuffer = 0;
@@ -151,6 +165,10 @@ export class Player {
     this.grappleTarget = target.clone();
     this.grappleTimer = 1.8;
     this.isGrounded = false;
+  }
+
+  public addShake(amount: number): void {
+    this.shakeTimer = Math.max(this.shakeTimer, Math.min(0.4, amount));
   }
 
   public boost(duration: number): void {
@@ -208,6 +226,7 @@ export class Player {
     }
     const isSprinting =
       this.touchSprint || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    this.isSprinting = isSprinting && (inputForward !== 0 || inputRight !== 0);
     if (this.boostTimer > 0) this.boostTimer = Math.max(0, this.boostTimer - dt);
     const speed = (isSprinting ? this.sprintSpeed : this.walkSpeed) *
       (this.boostTimer > 0 ? 1.65 : 1) * this.speedMultiplier;
@@ -351,9 +370,11 @@ export class Player {
   }
 
   private syncCamera(): void {
+    const jitter = this.shakeTimer > 0
+      ? Math.sin(performance.now() * 0.11) * 0.035 * (this.shakeTimer / 0.35) : 0;
     this.camera.position.set(
-      this.position.x,
-      this.position.y + this.eyeHeight,
+      this.position.x + jitter,
+      this.position.y + this.eyeHeight + Math.abs(jitter) * 0.6,
       this.position.z
     );
     this.camera.rotation.y = this.yaw;
