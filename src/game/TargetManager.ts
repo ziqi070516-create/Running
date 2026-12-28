@@ -175,16 +175,17 @@ export class TargetManager {
     // shortcut = purple hexagon, white door icon, visible drift track.
     const bodyColor = kind === 'lift' ? 0xff6b2c
       : kind === 'shortcut' ? 0x8b5cf6
-      : kind === 'sniper' ? 0x06b6d4 : 0xffffff;
+      : kind === 'sniper' ? 0x8b5cf6 : 0xffffff;
     const size = kind === 'gate' ? 1.05 : 1.25;
     const geo = kind === 'lift'
       ? new THREE.OctahedronGeometry(0.78, 0)
       : kind === 'shortcut'
         ? new THREE.CylinderGeometry(0.78, 0.78, 0.36, 6)
         : kind === 'sniper'
-          // Cyan scope ring: reads as "sniper only" from far away and
-          // cannot be confused with the orange grapple hook anchor.
-          ? new THREE.TorusGeometry(0.85, 0.16, 12, 36)
+          // Purple hexagon (spec): same shortcut language, but static
+          // with a breathing glow + light pillar; never the orange
+          // grapple diamond. Bigger radius = touch-scope friendly.
+          ? new THREE.CylinderGeometry(1.05, 1.05, 0.4, 6)
           : new THREE.BoxGeometry(size, size, size);
     const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
       color: bodyColor, roughness: 0.35, metalness: 0.05,
@@ -192,7 +193,7 @@ export class TargetManager {
       flatShading: kind !== 'gate',
     }));
     if (kind === 'lift') mesh.scale.y = 1.45;
-    if (kind === 'shortcut') mesh.rotation.x = Math.PI / 2;
+    if (kind === 'shortcut' || kind === 'sniper') mesh.rotation.x = Math.PI / 2;
     if (kind === 'gate') {
       const band = new THREE.Mesh(
         new THREE.BoxGeometry(size + 0.04, 0.26, size + 0.04),
@@ -231,12 +232,16 @@ export class TargetManager {
       mesh.add(frame);
     }
     if (kind === 'sniper') {
-      // Crosshair ticks inside the ring.
-      for (const [w, h, px, py] of [[0.12, 0.7, 0, 0], [0.7, 0.12, 0, 0]] as const) {
-        const tick = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.08), white);
-        tick.position.set(px, py, 0);
-        mesh.add(tick);
-      }
+      // White keyhole icon on the hexagon face.
+      const hole = new THREE.Mesh(new THREE.SphereGeometry(0.2, 12, 10), white);
+      hole.position.set(0, 0.26, 0.12);
+      const stem = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.5, 0.08), white);
+      stem.position.set(0, -0.22, 0.26);
+      const frame = new THREE.Group();
+      frame.add(hole, stem);
+      frame.position.y = 0.26;
+      frame.rotation.x = -Math.PI / 2;
+      mesh.add(frame);
     }
     const core = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.3, 0),
@@ -391,17 +396,17 @@ export class TargetManager {
     for (const t of this.targets) {
       if (!t.alive) continue;
       const pulse = 1 + Math.sin(this.time * 4 + t.bobPhase) * 0.05;
-      t.mesh.position.y = t.basePos.y + Math.sin(this.time * 2.2 + t.bobPhase) * 0.35;
+      t.mesh.position.y = t.kind === 'sniper' ? t.basePos.y
+        : t.basePos.y + Math.sin(this.time * 2.2 + t.bobPhase) * 0.35;
       if (t.kind === 'lift') {
         // Diamond sways gently so the up-arrow stays readable.
         t.mesh.rotation.y = Math.sin(this.time * 1.6 + t.bobPhase) * 0.45;
         t.mesh.scale.set(pulse, pulse * 1.45, pulse);
         t.mesh.position.x = t.basePos.x;
       } else if (t.kind === 'sniper') {
-        // Scope ring slowly rotates in place; no drift, it is a
-        // long-range precision shot.
-        t.mesh.rotation.z += dt * 0.7;
-        t.mesh.scale.setScalar(pulse);
+        // Static purple hexagon with breathing glow (spec): distinct
+        // from the drifting shortcut hexagon and orange grapple orb.
+        t.mesh.scale.setScalar(1 + Math.sin(this.time * 2 + t.bobPhase) * 0.06);
         t.mesh.position.x = t.basePos.x;
       } else if (t.kind === 'shortcut') {
         // Hexagon slides along its visible track.

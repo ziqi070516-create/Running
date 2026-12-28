@@ -44,6 +44,9 @@ export class Game {
   private remoteAvatar: THREE.Group | null = null;
   private remoteTarget = new THREE.Vector3(0, 0, 18);
   private remoteYaw = 0;
+  private remotePrevPos = new THREE.Vector3(0, 0, 18);
+  private remoteLandTimer = 0;
+  private remoteWasAirborne = false;
   private countdown = 0;
   private lastCountdownShown = -1;
   private peerFinishTime: number | null = null;
@@ -56,7 +59,7 @@ export class Game {
   private portalCooldown = 0;
   private pushCooldown = 0;
   private shotgunBoostCd = 0;
-  private shotgunBoostUsedAir = false;
+  private shotgunBoostAirCount = 0;
   private sniperGateToastAt = 0;
   private remotePushTilt = 0;
   private lastRaceId = 0;
@@ -346,7 +349,7 @@ export class Game {
         this.ui.showToast('🟣 捷径门已打开，冲过去！');
       } else if (eventId.endsWith('-sniper')) {
         this.sound.eventShortcut();
-        this.ui.showToast('🔵 狙击门已打开，冲过去！');
+        this.ui.showToast('🟣 狙击门已打开，冲过去！');
       }
     }
     if (fromPos) this.fireEventBeam(fromPos, eventId);
@@ -986,7 +989,7 @@ export class Game {
           this.scene.add(this.remoteAvatar);
         }
         if (this.remoteAvatar && !this.remoteAvatar.getObjectByName('name-label')) {
-          const label = buildNameSprite(msg.name);
+          const label = buildNameSprite(msg.name, this.net.isHost ? '#c4b5fd' : '#ffb37a');
           label.name = 'name-label';
           this.remoteAvatar.add(label);
         }
@@ -1116,25 +1119,54 @@ export class Game {
     while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
     this.remoteAvatar.rotation.y += yawDiff * Math.min(1, dt * 10);
 
-    // Cute run animation: bob + wing flap + arm swing.
-    this.avatarAnimTime += dt * (dist > 0.05 ? 11 : 2.5);
+    // Cat pose state machine (kiki spec, core states): idle / run /
+    // sprint+trail / jump / fall / land / shove-stagger, derived from
+    // synced position (no extra protocol fields).
+    const vel = pos.clone().sub(this.remotePrevPos).divideScalar(Math.max(dt, 0.001));
+    this.remotePrevPos.copy(pos);
+    const hSpeed = Math.hypot(vel.x, vel.z);
+    const airborne = Math.abs(vel.y) > 1.2;
+    if (this.remoteWasAirborne && !airborne && hSpeed < 12) this.remoteLandTimer = 0.26;
+    this.remoteWasAirborne = airborne;
+    if (this.remoteLandTimer > 0) this.remoteLandTimer -= dt;
+    const sprinting = hSpeed > 7 && !airborne;
+    const cycle = Math.min(0.55, Math.max(0.3, 0.42 * 5.5 / Math.max(hSpeed, 0.1)));
+    this.avatarAnimTime += dt * (hSpeed > 0.4 ? (Math.PI * 2) / cycle : 2.5);
     const t = this.avatarAnimTime;
     const body = this.remoteAvatar.children[0];
     if (this.remotePushTilt > 0) this.remotePushTilt = Math.max(0, this.remotePushTilt - dt * 2.2);
+    const landK = this.remoteLandTimer > 0
+      ? Math.sin((this.remoteLandTimer / 0.26) * Math.PI) : 0;
     if (body) {
-      body.position.y = 0.62 + Math.abs(Math.sin(t)) * 0.07;
-      body.rotation.x = -this.remotePushTilt * 0.55;
-    }
-    for (const name of ['wing-l', 'wing-r']) {
-      const wing = this.remoteAvatar.getObjectByName(name);
-      if (wing) wing.rotation.x = 0.5 + Math.sin(t * 1.6) * 0.55;
+      const bob = airborne ? 0 : Math.abs(Math.sin(t)) * (sprinting ? 0.05 : 0.04);
+      body.position.y = 0.62 + bob - landK * 0.09;
+      body.scale.y = 1.08 * (1 - landK * 0.1);
+      // Forward lean: run 8deg, sprint 14deg, fall up to 16deg.
+      const lean = airborne ? (vel.y > 0 ? 0.12 : 0.28)
+        : sprinting ? 0.24 : hSpeed > 0.4 ? 0.14 : 0;
+      body.rotation.x = -lean - this.remotePushTilt * 0.55;
+      body.rotation.z = this.remotePushTilt * 0.35;
     }
     for (const [name, phase] of [['arm-l', 0], ['arm-r', Math.PI]] as const) {
       const arm = this.remoteAvatar.getObjectByName(name);
-      if (arm) arm.rotation.x = Math.sin(t + phase) * 0.7;
+      if (!arm) continue;
+      arm.rotation.x = airborne
+        ? (vel.y > 0 ? -2.4 : -0.9 + Math.sin(t * 2 + phase) * 0.5)
+        : Math.sin(t + phase) * (sprinting ? 0.95 : 0.7);
     }
     const tail = this.remoteAvatar.getObjectByName('tail');
-    if (tail) tail.rotation.z = 1.2 + Math.sin(t * 0.9) * 0.35;
+    if (tail) {
+      const wag = sprinting ? 0.18 : airborne ? 0.45 : 0.32;
+      tail.rotation.z = 1.2 + Math.sin(t * 0.9) * wag;
+      tail.rotation.x = airborne ? 0.05 : 0.4;
+    }
+    for (const name of ['ear-l', 'ear-r']) {
+      const ear = this.remoteAvatar.getObjectByName(name);
+      if (ear) ear.rotation.x = Math.min(0.73, hSpeed * 0.045) +
+        (airborne && vel.y <= 0 ? 0.3 : 0);
+    }
+    const trail = this.remoteAvatar.getObjectByName('sprint-trail');
+    if (trail) trail.visible = sprinting;
   }
 
   /** Online shove: knock the other racer sideways/back if close enough. */
@@ -1259,6 +1291,7 @@ export class Game {
     if (this.weapon.switchTo(index)) {
       this.setAiming(false);
       this.player.speedMultiplier = this.weapon.spec.speedMultiplier;
+      this.player.sprintMultiplier = this.weapon.spec.sprintMultiplier;
       document.querySelectorAll('.weapon-btn').forEach((btn) => {
         btn.classList.toggle('active',
           Number((btn as HTMLElement).dataset.weapon) === this.weapon.currentIndex);
@@ -1454,13 +1487,16 @@ export class Game {
     // a capped double jump, not a checkpoint skip. The cap lives in
     // shared code, so online peers get the same ceiling; the sniper
     // door itself syncs through the host-authoritative event protocol.
+    // Pistol personality: firing never breaks sprint; other guns do.
+    if (this.weapon.spec.id !== 'pistol' && this.weapon.spec.id !== 'knife') {
+      this.player.sprintSlowTimer = 0.3;
+    }
     if (this.weapon.spec.id === 'shotgun' && !this.player.isGrounded &&
-        !this.shotgunBoostUsedAir && this.shotgunBoostCd <= 0 &&
-        result.targetPelletHits >= 2 && result.hitPoint &&
-        result.hitPoint.distanceTo(this.player.position) <= 20) {
+        this.shotgunBoostAirCount < 2 && this.shotgunBoostCd <= 0 &&
+        result.targetPelletHits >= 1) {
       this.player.recoilBoost();
-      this.shotgunBoostUsedAir = true;
-      this.shotgunBoostCd = 1.6;
+      this.shotgunBoostAirCount += 1;
+      this.shotgunBoostCd = 1.2;
       this.player.addShake(0.14);
       this.sound.comboBoost();
       this.ui.showToast('💥 后座助跳！');
@@ -1475,7 +1511,7 @@ export class Game {
             this.weapon.spec.id !== 'sniper') {
           if (performance.now() - this.sniperGateToastAt > 2500) {
             this.sniperGateToastAt = performance.now();
-            this.ui.showToast('🔵 青环锚点需要狙击枪！按 4 切狙击');
+            this.ui.showToast('🟣 紫色锚点需要狙击枪！按 4 切狙击');
           }
           continue;
         }
@@ -1493,7 +1529,7 @@ export class Game {
           detail.weak ? '🎯 弱点暴击'
             : outcome.kind === 'lift' ? '🟠 升平台靶'
             : outcome.kind === 'shortcut' ? '🟣 捷径靶'
-            : outcome.kind === 'sniper' ? '🔵 狙击锚点' : '靶子击爆', detail.weak);
+            : outcome.kind === 'sniper' ? '🟣 狙击锚点' : '靶子击爆', detail.weak);
         // 连中三靶短暂加速 (every 3rd consecutive hit).
         if (this.combo % 3 === 0) {
           this.player.boost(2.2);
@@ -1674,7 +1710,7 @@ export class Game {
       const isMoving =
         Math.abs(this.player.velocity.x) > 0.2 || Math.abs(this.player.velocity.z) > 0.2;
       if (this.shotgunBoostCd > 0) this.shotgunBoostCd -= dt;
-      if (this.player.isGrounded) this.shotgunBoostUsedAir = false;
+      if (this.player.isGrounded) this.shotgunBoostAirCount = 0;
       const reloadScale = this.weapon.spec.id === 'pistol' &&
         !this.player.isGrounded ? 2 : 1;
       if (this.weapon.update(dt, isMoving && this.player.isGrounded, reloadScale)) {
@@ -1752,7 +1788,7 @@ export class Game {
     if (dist > 4) {
       const color = nearest?.kind === 'lift' ? '#ff6b2c'
         : nearest?.kind === 'shortcut' ? '#a78bfa'
-        : nearest?.kind === 'sniper' ? '#06b6d4' : '';
+        : nearest?.kind === 'sniper' ? '#8b5cf6' : '';
       this.ui.showIndicator(cx, cy, onScreen ? 0 : angle, dist, onScreen ? '◆' : '▲', color);
     } else {
       this.ui.hideIndicator();

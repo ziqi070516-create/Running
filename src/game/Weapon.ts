@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Effects, makeGlowSprite } from './Effects';
+import { createAllGuns, type GunModel } from './guns.js';
 
 export interface HitDetail {
   mesh: THREE.Object3D;
@@ -30,16 +31,17 @@ export interface WeaponSpec {
   spread: number;
   recoil: number;
   speedMultiplier: number;
+  sprintMultiplier: number;
   /** Parkour personality shown in weapon select. */
   trait: string;
 }
 
 export const WEAPONS: WeaponSpec[] = [
-  { id: 'rifle', name: '🔫 步枪', maxAmmo: 30, fireInterval: 0.11, reloadDuration: 1.25, pellets: 1, spread: 0.004, recoil: 0.075, speedMultiplier: 1, trait: '移速基准 · 最稳' },
-  { id: 'pistol', name: '🔫 手枪', maxAmmo: 12, fireInterval: 0.22, reloadDuration: 0.9, pellets: 1, spread: 0.002, recoil: 0.05, speedMultiplier: 1.08, trait: '移速 +8% · 空中换弹快' },
-  { id: 'shotgun', name: '💥 霰弹枪', maxAmmo: 6, fireInterval: 0.75, reloadDuration: 1.8, pellets: 7, spread: 0.045, recoil: 0.16, speedMultiplier: 0.97, trait: '移速 -3% · 命中后座助跳' },
-  { id: 'sniper', name: '🎯 狙击枪', maxAmmo: 5, fireInterval: 1.1, reloadDuration: 2.0, pellets: 1, spread: 0, recoil: 0.2, speedMultiplier: 0.94, trait: '移速 -6% · 打青环开狙击门' },
-  { id: 'knife', name: '🗡️ 匕首', maxAmmo: -1, fireInterval: 0.38, reloadDuration: 0, pellets: 0, spread: 0, recoil: 0, speedMultiplier: 1.2, trait: '移速 +20% · 跑得最快' },
+  { id: 'rifle', name: '🔫 步枪', maxAmmo: 30, fireInterval: 0.11, reloadDuration: 1.25, pellets: 1, spread: 0.004, recoil: 0.075, speedMultiplier: 1, sprintMultiplier: 1, trait: '稳 · 移速基准 · 最稳' },
+  { id: 'pistol', name: '🔫 手枪', maxAmmo: 12, fireInterval: 0.22, reloadDuration: 0.9, pellets: 1, spread: 0.002, recoil: 0.05, speedMultiplier: 1, sprintMultiplier: 1, trait: '活 · 切枪最快 · 冲刺开火' },
+  { id: 'shotgun', name: '💥 霰弹枪', maxAmmo: 6, fireInterval: 0.75, reloadDuration: 1.8, pellets: 7, spread: 0.045, recoil: 0.16, speedMultiplier: 0.97, sprintMultiplier: 0.97, trait: '跃 · 命中后座助跳' },
+  { id: 'sniper', name: '🎯 狙击枪', maxAmmo: 5, fireInterval: 1.1, reloadDuration: 2.0, pellets: 1, spread: 0, recoil: 0.2, speedMultiplier: 0.94, sprintMultiplier: 0.94, trait: '远 · 打紫锚开狙击门' },
+  { id: 'knife', name: '🗡️ 匕首', maxAmmo: -1, fireInterval: 0.38, reloadDuration: 0, pellets: 0, spread: 0, recoil: 0, speedMultiplier: 1.12, sprintMultiplier: 1.08, trait: '疾 · 移速 +12% · 冲刺 +8%' },
 ];
 
 /** Weapon inventory: rifle / pistol / shotgun / sniper / knife, free switching. */
@@ -50,6 +52,7 @@ export class Weapon {
   private readonly ammoByWeapon: number[] = WEAPONS.map((w) => Math.max(0, w.maxAmmo));
   private readonly gunGroup = new THREE.Group();
   private readonly models: THREE.Group[] = [];
+  private readonly gunModels: GunModel[] = [];
   private readonly basePos = new THREE.Vector3(0.24, -0.22, -0.5);
   private effects: Effects | null = null;
   public aiming = false;
@@ -74,9 +77,22 @@ export class Weapon {
   constructor(camera: THREE.PerspectiveCamera, scene: THREE.Scene) {
     this.scene = scene;
     this.gunGroup.position.copy(this.basePos);
+    // kiki's detailed gun models (guns.js): white body + orange accent.
+    const guns = createAllGuns();
     for (const spec of WEAPONS) {
-      const model = this.buildModel(spec.id);
+      const gun = guns[spec.id as keyof typeof guns];
+      const model = gun.group;
       model.visible = false;
+      // Muzzle flash attached at kiki's muzzle marker.
+      const flash = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.06, 0),
+        new THREE.MeshBasicMaterial({ color: 0xffb703, transparent: true, opacity: 0.92 }));
+      flash.scale.set(1, 1, 1.8);
+      flash.visible = false;
+      flash.name = 'muzzle';
+      flash.add(makeGlowSprite(0xffb703, 0.42, 0.85));
+      gun.muzzle.add(flash);
+      this.gunModels.push(gun);
       this.models.push(model);
       this.gunGroup.add(model);
     }
@@ -137,110 +153,13 @@ export class Weapon {
     this.currentIndex = next;
     this.models[next].visible = true;
     this.isReloading = false;
-    this.fireCooldown = Math.max(this.fireCooldown, 0.18);
+    this.fireCooldown = Math.max(this.fireCooldown, this.spec.id === 'pistol' ? 0.15 : 0.3);
     this.switchTimer = 0.22;
     return true;
   }
 
   public cycle(dir: 1 | -1): boolean {
     return this.switchTo(this.currentIndex + dir);
-  }
-
-  private buildModel(id: string): THREE.Group {
-    const g = new THREE.Group();
-    const bodyMat = new THREE.MeshStandardMaterial({ color: 0xf4f6f9, roughness: 0.42, metalness: 0.25 });
-    const slideMat = new THREE.MeshStandardMaterial({ color: 0xd7dee8, roughness: 0.32, metalness: 0.45 });
-    const darkMat = new THREE.MeshStandardMaterial({ color: 0x9aa7ba, roughness: 0.55, metalness: 0.4 });
-    const accent = new THREE.MeshBasicMaterial({
-      color: id === 'sniper' ? 0xff5c8a : 0xff9e57,
-    });
-
-    if (id === 'knife') {
-      const blade = new THREE.Mesh(
-        new THREE.BoxGeometry(0.012, 0.055, 0.34),
-        new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.15, metalness: 0.95 }));
-      blade.position.set(0, 0.02, -0.24);
-      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.028, 0.1, 4),
-        blade.material as THREE.Material);
-      tip.rotation.x = -Math.PI / 2;
-      tip.scale.x = 0.25;
-      tip.position.set(0, 0.02, -0.46);
-      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.045, 0.14),
-        new THREE.MeshStandardMaterial({ color: 0xff9e57, roughness: 0.8 }));
-      handle.position.set(0, 0, 0);
-      const guard = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.015, 0.02), slideMat);
-      guard.position.set(0, 0.01, -0.08);
-      g.add(blade, tip, handle, guard);
-      g.rotation.set(0.25, -0.35, 0.15);
-      return g;
-    }
-
-    const scale = id === 'pistol' ? 0.62 : id === 'sniper' ? 1.25 : id === 'shotgun' ? 1.1 : 1;
-    const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.1, 0.36 * scale), bodyMat);
-    g.add(receiver);
-    const slide = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.04, 0.38 * scale), slideMat);
-    slide.position.set(0, 0.065, -0.01);
-    g.add(slide);
-    const sight = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.014, 0.012), accent);
-    sight.position.set(0, 0.079, 0.14 * scale);
-    g.add(sight);
-    // Embedded glowing energy core: flush strips in the receiver sides,
-    // replacing the old floating accent cube look.
-    for (const side of [-1, 1]) {
-      const core = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.028, 0.2 * scale), accent);
-      core.position.set(side * 0.044, 0.005, -0.02);
-      g.add(core);
-      const cell = new THREE.Mesh(new THREE.OctahedronGeometry(0.026, 0), accent);
-      cell.scale.set(0.35, 1, 1);
-      cell.position.set(side * 0.046, 0.005, 0.06 * scale);
-      g.add(cell);
-    }
-    const topRail = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.014, 0.3 * scale), darkMat);
-    topRail.position.set(0, 0.092, -0.02);
-    g.add(topRail);
-    const barrelLen = id === 'sniper' ? 0.5 : id === 'shotgun' ? 0.34 : id === 'pistol' ? 0.12 : 0.28;
-    const barrel = new THREE.Mesh(
-      new THREE.CylinderGeometry(id === 'shotgun' ? 0.026 : 0.016, id === 'shotgun' ? 0.026 : 0.018, barrelLen, 12),
-      darkMat);
-    barrel.rotation.x = Math.PI / 2;
-    barrel.position.set(0, 0.04, -0.18 * scale - barrelLen / 2);
-    g.add(barrel);
-    if (id === 'sniper') {
-      const scope = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.16, 12), darkMat);
-      scope.rotation.x = Math.PI / 2;
-      scope.position.set(0, 0.12, -0.02);
-      const lens = new THREE.Mesh(new THREE.CircleGeometry(0.024, 16),
-        new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
-      lens.position.set(0, 0.12, 0.065);
-      g.add(scope, lens);
-    }
-    if (id === 'shotgun') {
-      const pump = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, 0.16),
-        new THREE.MeshStandardMaterial({ color: 0xe8cf9f, roughness: 0.8 }));
-      pump.position.set(0, -0.03, -0.3);
-      g.add(pump);
-    }
-    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.14, 0.08), darkMat);
-    grip.position.set(0, -0.09, 0.09 * scale);
-    grip.rotation.x = 0.22;
-    g.add(grip);
-    if (id !== 'pistol') {
-      const mag = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.15, 0.075), slideMat);
-      mag.position.set(0, -0.1, -0.05);
-      mag.rotation.x = -0.12;
-      g.add(mag);
-    }
-    const flash = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.065, 0),
-      new THREE.MeshBasicMaterial({ color: 0xffb703, transparent: true, opacity: 0.92 }));
-    flash.position.set(0, 0.04, -0.18 * scale - barrelLen - 0.05);
-    flash.scale.set(1, 1, 1.8);
-    flash.visible = false;
-    flash.name = 'muzzle';
-    const glow = makeGlowSprite(0xffb703, 0.42, 0.85);
-    flash.add(glow);
-    g.add(flash);
-    return g;
   }
 
   public startReload(): boolean {
@@ -438,9 +357,11 @@ export class Weapon {
 
     this.gunGroup.visible = !this.scoped;
     const aimK = this.aiming && !this.isKnife ? 1 : 0;
+    const ads = this.gunModels[this.currentIndex]?.adsOffset;
     this.gunGroup.position.set(
       this.basePos.x * (1 - aimK * 0.92) + bobX * (1 - aimK * 0.7) + swingX,
-      this.basePos.y + aimK * 0.085 - bobY * (1 - aimK * 0.7) + reloadDrop - switchDrop,
+      this.basePos.y + aimK * (ads ? Math.abs(ads.y) * 0.5 + 0.04 : 0.085)
+        - bobY * (1 - aimK * 0.7) + reloadDrop - switchDrop,
       this.basePos.z + this.recoilZ
     );
     this.gunGroup.rotation.set(

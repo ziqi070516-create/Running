@@ -44,7 +44,7 @@ const PALETTES: Record<CharacterId, CatPalette> = {
   // 金渐层: warm golden coat, cream belly/muzzle, green eyes.
   zaizai: { fur: 0xf2a950, furDark: 0xd97c2b, cream: 0xfff3e0, eye: 0x2e9e5b, innerEar: 0xfda4af },
   // White cat: snow fur, soft grey-cream shading, blue eyes.
-  kiki: { fur: 0xffffff, furDark: 0xd8dee9, cream: 0xf6f8fc, eye: 0x3b82c4, innerEar: 0xffc2d1 },
+  kiki: { fur: 0xffffff, furDark: 0xd8dee9, cream: 0xf6f8fc, eye: 0x2e9e5b, innerEar: 0xffc2d1 },
 };
 
 function buildCat(id: CharacterId): THREE.Group {
@@ -61,6 +61,7 @@ function buildCat(id: CharacterId): THREE.Group {
     const ear = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.34, 4), mat(p.fur));
     ear.position.set(side * 0.25, 1.72, 0);
     ear.rotation.z = -side * 0.22;
+    ear.name = side < 0 ? 'ear-l' : 'ear-r';
     g.add(ear);
     const inner = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.19, 4), mat(p.innerEar));
     inner.position.set(side * 0.25, 1.7, -0.06);
@@ -94,11 +95,22 @@ function buildCat(id: CharacterId): THREE.Group {
   tail.rotation.set(0.4, 0.6, 1.2);
   tail.name = 'tail';
   g.add(tail);
+  // Sprint trail ribbon (spec: 1.5m orange->pink), toggled by Game.
+  const trail = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.36, 1.5),
+    new THREE.MeshBasicMaterial({ color: 0xff6b2c, transparent: true,
+      opacity: 0.4, blending: THREE.AdditiveBlending, depthWrite: false,
+      side: THREE.DoubleSide }));
+  trail.position.set(0, 0.75, 1.05);
+  trail.rotation.x = Math.PI / 2 - 0.18;
+  trail.name = 'sprint-trail';
+  trail.visible = false;
+  g.add(trail);
   return g;
 }
 
 export function buildCharacter(id: CharacterId): THREE.Group {
-  const g = buildCat(id === 'kiki' ? 'kiki' : 'zaizai');
+  const g = buildCat(id === 'zaizai' ? 'zaizai' : 'kiki'); // legacy ids -> kiki
   g.traverse((obj) => {
     if (obj instanceof THREE.Mesh) obj.castShadow = true;
   });

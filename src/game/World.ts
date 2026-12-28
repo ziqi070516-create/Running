@@ -704,8 +704,8 @@ export class World {
     const glass = new THREE.Mesh(
       new THREE.BoxGeometry(3.0, 3.4, 0.12),
       new THREE.MeshStandardMaterial({
-        color: sniper ? 0xcffafe : 0xe9d5ff, transparent: true, opacity: 0.38, roughness: 0.15,
-        emissive: sniper ? 0x06b6d4 : 0x8b5cf6, emissiveIntensity: 0.25, depthWrite: false,
+        color: sniper ? 0xede9fe : 0xe9d5ff, transparent: true, opacity: 0.38, roughness: 0.15,
+        emissive: 0x8b5cf6, emissiveIntensity: 0.25, depthWrite: false,
       }));
     glass.position.y = 1.7;
     glass.name = 'door-glass';
@@ -730,8 +730,8 @@ export class World {
     }
     // Lock marker: purple shackle + body = "shoot the purple target first".
     const lockMat = new THREE.MeshStandardMaterial({
-      color: sniper ? 0x06b6d4 : 0x8b5cf6,
-      emissive: sniper ? 0x06b6d4 : 0x8b5cf6, emissiveIntensity: 0.6, roughness: 0.35,
+      color: 0x8b5cf6,
+      emissive: 0x8b5cf6, emissiveIntensity: 0.6, roughness: 0.35,
     });
     const lockBody = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.5, 0.18), lockMat);
     lockBody.position.set(0, 0.75, 0.16);

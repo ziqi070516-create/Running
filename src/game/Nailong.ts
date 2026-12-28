@@ -103,7 +103,7 @@ export function buildNailong(): THREE.Group {
 }
 
 /** Floating name label sprite above the avatar. */
-export function buildNameSprite(text: string): THREE.Sprite {
+export function buildNameSprite(text: string, color = '#fde68a'): THREE.Sprite {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
   canvas.height = 64;
@@ -116,7 +116,7 @@ export function buildNameSprite(text: string): THREE.Sprite {
   ctx.beginPath();
   ctx.roundRect((256 - w) / 2, 8, w, 48, 24);
   ctx.fill();
-  ctx.fillStyle = '#fde68a';
+  ctx.fillStyle = color;
   ctx.fillText(text, 128, 34);
   const texture = new THREE.CanvasTexture(canvas);
   const sprite = new THREE.Sprite(new THREE.SpriteMaterial({

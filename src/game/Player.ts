@@ -47,6 +47,9 @@ export class Player {
   public wallRunCooldown = 0;
   private teleportGrace = 0;
   public speedMultiplier = 1;
+  public sprintMultiplier = 1;
+  /** Firing non-pistol guns briefly drops sprint to walk speed. */
+  public sprintSlowTimer = 0;
   private windVelocity = new THREE.Vector3();
   private pushVelocity = new THREE.Vector3();
   private shakeTimer = 0;
@@ -147,7 +150,8 @@ export class Player {
    * out-climb a normal jump by more than ~0.9m (anti checkpoint-skip).
    */
   public recoilBoost(): void {
-    this.velocity.y = Math.min(Math.max(this.velocity.y, 0) + 4.4, 6.2);
+    // Spec: vy reset to +5.5 (80% of jump), no horizontal gain.
+    this.velocity.y = 5.5;
     this.isGrounded = false;
     this.jumpBuffer = 0;
   }
@@ -243,8 +247,13 @@ export class Player {
       this.touchSprint || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
     this.isSprinting = isSprinting && (inputForward !== 0 || inputRight !== 0);
     if (this.boostTimer > 0) this.boostTimer = Math.max(0, this.boostTimer - dt);
-    const speed = (isSprinting ? this.sprintSpeed : this.walkSpeed) *
-      (this.boostTimer > 0 ? 1.65 : 1) * this.speedMultiplier;
+    if (this.sprintSlowTimer > 0) this.sprintSlowTimer = Math.max(0, this.sprintSlowTimer - dt);
+    const weaponMult = isSprinting && this.sprintSlowTimer <= 0
+      ? this.sprintMultiplier : this.speedMultiplier;
+    // Combo boost and knife speed take the max, never multiply (spec).
+    const speed = (isSprinting && this.sprintSlowTimer <= 0
+      ? this.sprintSpeed : this.walkSpeed) *
+      (this.boostTimer > 0 ? Math.max(1.65, weaponMult) : weaponMult);
 
     if (this.onIce && this.isGrounded) {
       // Slippery: velocity eases toward input, momentum carries you.
