@@ -809,6 +809,11 @@ export class World {
     mat.emissiveIntensity = 0.35;
   }
 
+  /** Daily-challenge seeded stars, placed by Game near checkpoints. */
+  public addDailyStars(positions: Array<[number, number, number]>): void {
+    for (const [x, y, z] of positions) this.addStar(x, y, z);
+  }
+
   private addStar(x: number, y: number, z: number): void {
     const mesh = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.42, 0),

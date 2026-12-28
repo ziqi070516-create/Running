@@ -11,6 +11,13 @@ import { buildCharacter, setHeldWeapon, setHeldFlash, setKnifeTrail, setCosmetic
   makeGhost, COSMETICS, type CharacterId, type CosmeticId } from './Characters';
 import { Effects } from './Effects';
 import { Sound } from './Sound';
+import { dailyChallenge, dailyBestKey, mulberry32, todayKey,
+  type DailyChallenge, type DailyModId } from './Daily';
+
+const LEVEL_NAMES = ['', '熔岩浮岛', '闪烁平台 + 传送门', '狂风 + 低重力',
+  '墙壁跑 + 抓钩（E）', '熔岩长征（长路线）', '狂风峡谷（长路线）',
+  '传送迷宫（长路线）', '终极试炼（超长路线）', '冰封滑道', '传送带工厂',
+  '升降电梯塔', '风扇升空', '霓虹夜市', '熔火之心', '王者之路'];
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
@@ -118,6 +125,10 @@ export class Game {
   private readonly pendingEvents = new Set<string>(); // guest: awaiting host confirm
   private routePro = false;
   private eventBeam: THREE.Line | null = null;
+  // Step 5: daily seed challenge. Non-null while a daily run is loaded;
+  // cleared by picking a normal level. Online: host sends the date,
+  // guest recomputes the identical variant from the seed.
+  private daily: DailyChallenge | null = null;
   private eventBeamT = 0;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -210,6 +221,7 @@ export class Game {
     this.bindEvents();
     this.setupSettingsUI();
     this.setupOnline();
+    this.setupDaily();
     this.loop();
   }
 
@@ -494,6 +506,7 @@ export class Game {
         const sentAt = performance.now();
         const sendStart = () => this.net.send({
           type: 'start' as const, level: this.level, raceId,
+          daily: this.daily?.date,
           msUntilStart: Math.max(0, 3000 - (performance.now() - sentAt)),
         });
         sendStart();
@@ -666,7 +679,7 @@ export class Game {
       this.restartArmed = false;
       restartBtn.textContent = '↻ 重新开始本关';
       restartBtn.classList.remove('confirm');
-      this.loadLevel(this.level);
+      this.loadLevel(this.level, this.daily?.date ?? null);
     });
     document.querySelectorAll('.weapon-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -952,10 +965,13 @@ export class Game {
   }
 
   /** Guest entering a race (start packet, or self-heal from state/push). */
-  private enterRace(level: number, raceId: number, countdownSeconds: number): void {
+  private enterRace(level: number, raceId: number, countdownSeconds: number,
+                    dailyDate: string | null = null): void {
     try {
       this.closeOnlineOverlay();
-      if (level !== this.level) this.loadLevel(level);
+      if (level !== this.level || (this.daily?.date ?? null) !== dailyDate) {
+        this.loadLevel(level, dailyDate);
+      }
       this.resetGame();
       this.beginCountdown(countdownSeconds);
       this.enterPlayingState(this.shouldShowTouch());
@@ -1072,7 +1088,7 @@ export class Game {
             (this.state === 'menu' || this.state === 'paused') &&
             !this.raceEnded && !this.finished) {
           this.enterRace(msg.level, msg.raceId,
-            Math.max(0, msg.countdown ?? 0));
+            Math.max(0, msg.countdown ?? 0), msg.daily ?? null);
         }
         // Event snapshot reconcile (host authoritative set for the
         // guest; guest pending set as requests for the host). Runs
@@ -1088,9 +1104,11 @@ export class Game {
         }
       } else if (msg.type === 'level') {
         // Ignore level changes mid-race, including under the pause overlay.
-        if (!this.net.isHost && msg.level !== this.level &&
+        if (!this.net.isHost &&
+            (msg.level !== this.level ||
+             (this.daily?.date ?? null) !== (msg.daily ?? null)) &&
             this.state !== 'playing' && this.state !== 'paused') {
-          this.loadLevel(msg.level);
+          this.loadLevel(msg.level, msg.daily ?? null);
         }
       } else if (msg.type === 'start') {
         // Dedup only a race we actually entered: marking lastRaceId
@@ -1100,13 +1118,14 @@ export class Game {
             (this.state === 'playing' || this.state === 'gameover' ||
              this.finished)) return;
         this.enterRace(msg.level, msg.raceId ?? 0,
-          msg.msUntilStart !== undefined ? msg.msUntilStart / 1000 : 3);
+          msg.msUntilStart !== undefined ? msg.msUntilStart / 1000 : 3,
+          msg.daily ?? null);
       } else if (msg.type === 'push') {
         // A push means the race is on; if we are somehow still in the
         // menu (lost start), enter first so the shove lands.
         if ((this.state === 'menu' || this.state === 'paused') &&
             !this.net.isHost && !this.raceEnded && !this.finished) {
-          this.enterRace(this.level, this.lastRaceId, 0);
+          this.enterRace(this.level, this.lastRaceId, 0, this.daily?.date ?? null);
         }
         if (this.state === 'playing' && this.countdown <= 0) {
           this.player.applyPush(msg.dx, msg.dz, msg.power);
@@ -1438,7 +1457,53 @@ export class Game {
     this.ui.showToast('🫸 推！');
   }
 
-  private loadLevel(level: number): void {
+  private dailyHas(id: DailyModId): boolean {
+    return !!this.daily?.mods.some((m) => m.id === id);
+  }
+
+  private setupDaily(): void {
+    this.refreshDailyCard();
+    const btn = document.getElementById('btn-daily') as HTMLButtonElement | null;
+    btn?.addEventListener('click', () => {
+      btn.blur();
+      this.sound.unlock();
+      if (this.onlineOverlay) { this.ui.showToast('🏁 联机对局中，不能切关'); return; }
+      if (this.net.connected && !this.net.isHost) {
+        this.ui.showToast('🐉 等房主开今日挑战…');
+        return;
+      }
+      const challenge = dailyChallenge(todayKey());
+      this.loadLevel(challenge.level, challenge.date);
+      // Straight into the run (host: start packet carries the date so
+      // the guest recomputes the same seeded variant).
+      (document.getElementById('start-btn') as HTMLButtonElement | null)?.click();
+    });
+  }
+
+  private refreshDailyCard(): void {
+    const challenge = dailyChallenge(todayKey());
+    const info = document.getElementById('daily-info');
+    const bestEl = document.getElementById('daily-best');
+    const btn = document.getElementById('btn-daily');
+    if (info) {
+      const mods = challenge.mods.map((m) => `${m.icon}${m.name}`).join(' · ');
+      const par = challenge.parSeconds ? ` · 目标 ${challenge.parSeconds} 秒` : '';
+      info.textContent =
+        `第 ${challenge.level} 关 ${LEVEL_NAMES[challenge.level] ?? ''} · ${mods}${par}`;
+    }
+    if (bestEl) {
+      let best = 0;
+      try { best = Number(localStorage.getItem(dailyBestKey(challenge.date)) || 0); }
+      catch { /* storage unavailable */ }
+      bestEl.textContent = best > 0
+        ? `今日最佳 ${Math.floor(best / 60)}:${(best % 60).toFixed(1).padStart(4, '0')}`
+        : '今天还没打过，来一局';
+    }
+    btn?.classList.toggle('active', this.daily?.date === challenge.date);
+  }
+
+  private loadLevel(level: number, dailyDate: string | null = null): void {
+    this.daily = dailyDate ? dailyChallenge(dailyDate) : null;
     this.level = level;
     const oldScene = this.scene;
     oldScene.remove(this.camera);
@@ -1448,6 +1513,20 @@ export class Game {
     this.scene = new THREE.Scene();
     this.scene.add(this.camera);
     this.world = new World(this.scene, level);
+    if (this.daily) {
+      // Seeded extra stars near start/checkpoints/finish islands —
+      // same layout for everyone today, reachable by construction.
+      const rng = mulberry32(this.daily.layoutSeed);
+      const anchors = [this.world.startPos,
+        ...this.world.checkpoints.map((cp) => cp.position),
+        this.world.finishPos];
+      const spots: Array<[number, number, number]> = [];
+      for (let i = 0; i < this.daily.extraStars; i++) {
+        const a = anchors[Math.floor(rng() * anchors.length)];
+        spots.push([a.x + (rng() * 4.4 - 2.2), a.y + 1.6, a.z + (rng() * 4 - 2)]);
+      }
+      this.world.addDailyStars(spots);
+    }
     this.targets = new TargetManager(this.scene, level);
     this.weapon.setScene(this.scene);
     this.effects.setScene(this.scene);
@@ -1455,9 +1534,11 @@ export class Game {
     this.applyQuality();
     World.disposeScene(oldScene);
     if (this.remoteAvatar) this.scene.add(this.remoteAvatar);
-    this.loadGhost(level);
+    // No normal-best ghost in a daily run: modifiers change the pace.
+    if (this.daily) this.ghostData = null;
+    else this.loadGhost(level);
     if (this.net.connected && this.net.isHost) {
-      this.net.send({ type: 'level', level });
+      this.net.send({ type: 'level', level, daily: this.daily?.date });
     }
     document.querySelectorAll('.level-btn').forEach((btn) => {
       btn.classList.toggle('active', Number((btn as HTMLElement).dataset.level) === level);
@@ -1466,12 +1547,14 @@ export class Game {
     if (nextBtn) nextBtn.classList.add('hidden');
     this.resetGame();
     if (this.state !== 'playing') this.ui.showMenu('start');
-    const levelNames = ['', '熔岩浮岛', '闪烁平台 + 传送门', '狂风 + 低重力',
-      '墙壁跑 + 抓钩（E）', '熔岩长征（长路线）', '狂风峡谷（长路线）',
-      '传送迷宫（长路线）', '终极试炼（超长路线）', '冰封滑道', '传送带工厂',
-      '升降电梯塔', '风扇升空', '霓虹夜市', '熔火之心', '王者之路'];
-    this.ui.showToast(`第 ${level} 关：${levelNames[level] ?? ''}`);
+    if (this.daily) {
+      const mods = this.daily.mods.map((m) => `${m.icon}${m.name}`).join(' · ');
+      this.ui.showToast(`📅 今日挑战 第 ${level} 关：${mods}`);
+    } else {
+      this.ui.showToast(`第 ${level} 关：${LEVEL_NAMES[level] ?? ''}`);
+    }
     this.updateLevelButtons();
+    this.refreshDailyCard();
   }
 
   private findGrappleAnchor(): THREE.Vector3 | null {
@@ -1525,6 +1608,11 @@ export class Game {
   }
 
   private switchWeapon(index: number): void {
+    if (this.dailyHas('pistol') &&
+        ((index % WEAPONS.length) + WEAPONS.length) % WEAPONS.length !== 1) {
+      this.ui.showToast('🔫 今日挑战：只能用手枪');
+      return;
+    }
     if (this.weapon.switchTo(index)) {
       this.setAiming(false);
       this.player.speedMultiplier = this.weapon.spec.speedMultiplier;
@@ -1564,6 +1652,17 @@ export class Game {
     this.targets.reset();
     this.weapon.reset();
     this.player.reset();
+    // Daily modifiers that apply from the first frame.
+    this.player.dailySpeedFactor = this.dailyHas('swift') ? 1.12 : 1;
+    if (this.dailyHas('pistol') && this.weapon.currentIndex !== 1) {
+      this.weapon.switchTo(1);
+      this.player.speedMultiplier = this.weapon.spec.speedMultiplier;
+      this.player.sprintMultiplier = this.weapon.spec.sprintMultiplier;
+      document.querySelectorAll('.weapon-btn').forEach((btn) => {
+        btn.classList.toggle('active',
+          Number((btn as HTMLElement).dataset.weapon) === 1);
+      });
+    }
     this.player.teleport(this.world.startPos, this.world.startYaw);
     this.syncUI();
   }
@@ -1656,7 +1755,18 @@ export class Game {
     else if (!this.finished) rating = 0;
     let best = 0;
     let bestPoints = 0;
+    let dailyNewBest = false;
     try {
+      if (this.daily) {
+        // Daily scores live apart from normal bests: modifiers (swift,
+        // tailwind…) would otherwise pollute the level records.
+        best = Number(localStorage.getItem(dailyBestKey(this.daily.date)) || 0);
+        if (this.finished && (!best || this.elapsed < best)) {
+          best = this.elapsed;
+          dailyNewBest = true;
+          localStorage.setItem(dailyBestKey(this.daily.date), String(best));
+        }
+      } else {
       best = Number(localStorage.getItem(`parkour-best-time-${this.level}`) || 0);
       if (this.finished && (!best || this.elapsed < best)) {
         best = this.elapsed;
@@ -1688,12 +1798,22 @@ export class Game {
             String(this.points));
         }
       }
+      }
     } catch { /* storage unavailable */ }
-    this.saveGhostIfBest();
+    if (!this.daily) this.saveGhostIfBest();
     this.updateCosmeticButtons();
     this.updateLevelButtons();
-    const ratingText = (rating > 0 ? '★'.repeat(rating) + '☆'.repeat(3 - rating) : '未冲线') +
+    this.refreshDailyCard();
+    let ratingText = (rating > 0 ? '★'.repeat(rating) + '☆'.repeat(3 - rating) : '未冲线') +
       (this.finished ? ` · ${this.routePro ? '高手路线' : '稳妥路线'}` : '');
+    if (this.daily && this.finished) {
+      ratingText += dailyNewBest ? ' · 📅 今日新纪录！' : ' · 📅 今日挑战';
+      if (this.daily.parSeconds) {
+        ratingText += this.elapsed <= this.daily.parSeconds
+          ? ` · ⏱️ 达成目标 ${this.daily.parSeconds} 秒`
+          : ` · ⏱️ 目标 ${this.daily.parSeconds} 秒`;
+      }
+    }
     this.ui.showMenu('gameover', this.elapsed, this.starsCollected, best,
       this.points, ratingText, bestPoints);
     const nextBtn = document.getElementById('btn-next-level');
@@ -1773,7 +1893,7 @@ export class Game {
             : outcome.kind === 'sniper' ? '🟣 狙击锚点' : '靶子击爆', detail.weak);
         // 连中三靶短暂加速 (every 3rd consecutive hit).
         if (this.combo % 3 === 0) {
-          this.player.boost(2.2);
+          this.player.boost(this.dailyHas('combo') ? 3.6 : 2.2);
           this.sound.comboBoost();
           this.ui.showToast(`🔥 连中 x${this.combo}，加速！`);
         }
@@ -1973,7 +2093,8 @@ export class Game {
       if (this.weapon.update(dt, isMoving && this.player.isGrounded, reloadScale)) {
         this.sound.reloadDone();
       }
-      this.ui.updateBoost(this.player.boostRemaining / 2.2);
+      this.ui.updateBoost(this.player.boostRemaining /
+        (this.dailyHas('combo') ? 3.6 : 2.2));
       this.ui.setCrosshairSpread(
         this.weapon.visualSpread + (isMoving && !this.player.isGrounded ? 0.25 : 0),
         this.findGrappleAnchor() !== null);
@@ -1995,6 +2116,7 @@ export class Game {
           fire: this.isFiring && this.weapon.spec.id !== 'knife',
           reload: this.weapon.isReloading ? this.weapon.reloadProgress : -1,
           swing: this.weapon.swingCount, swingT: this.weapon.swingProgress,
+          daily: this.daily?.date,
         });
       }
     }
@@ -2105,10 +2227,17 @@ export class Game {
       if (zone.containsPoint(pos)) inLowGrav = true;
     }
     const wasLowGrav = this.player.gravityScale < 1;
-    this.player.gravityScale = inLowGrav ? 0.32 : 1;
+    this.player.gravityScale = inLowGrav ? 0.32
+      : this.dailyHas('lowgrav') ? 0.55 : 1;
     if (inLowGrav && !wasLowGrav) this.ui.showToast('🌙 低重力区域，跳得更远！');
     for (const zone of this.world.windZones) {
       if (zone.box.containsPoint(pos)) this.player.applyWind(zone.force, dt);
+    }
+    // Daily wind: course runs toward -z, so headwind pushes +z.
+    if (this.dailyHas('headwind')) {
+      this.player.applyWind(new THREE.Vector3(0, 0, 3), dt);
+    } else if (this.dailyHas('tailwind')) {
+      this.player.applyWind(new THREE.Vector3(0, 0, -3), dt);
     }
 
     // Ice, conveyors and updraft fans.

@@ -48,6 +48,8 @@ export class Player {
   private teleportGrace = 0;
   public speedMultiplier = 1;
   public sprintMultiplier = 1;
+  /** Daily-challenge speed modifier (疾跑), multiplies final speed. */
+  public dailySpeedFactor = 1;
   /** Firing non-pistol guns briefly drops sprint to walk speed. */
   public sprintSlowTimer = 0;
   private windVelocity = new THREE.Vector3();
@@ -253,7 +255,8 @@ export class Player {
     // Combo boost and knife speed take the max, never multiply (spec).
     const speed = (isSprinting && this.sprintSlowTimer <= 0
       ? this.sprintSpeed : this.walkSpeed) *
-      (this.boostTimer > 0 ? Math.max(1.65, weaponMult) : weaponMult);
+      (this.boostTimer > 0 ? Math.max(1.65, weaponMult) : weaponMult) *
+      this.dailySpeedFactor;
 
     if (this.onIce && this.isGrounded) {
       // Slippery: velocity eases toward input, momentum carries you.
