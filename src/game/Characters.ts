@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { createAllGuns, type GunId } from './guns.js';
 
 /**
@@ -399,9 +401,75 @@ export function setCharacterDetail(avatar: THREE.Group, high: boolean): void {
   });
 }
 
+/**
+ * AI-generated 崽崽 model (Hunyuan3D-2.1, meshopt-compressed GLB,
+ * ~18k tris / 354KB, base64 in zaizaiModel.ts). Static mesh, no
+ * skeleton: Game's whole-body pose (bob / lean / squash / stagger)
+ * drives it. The procedural cat stays visible until the GLB loads
+ * and remains the fallback if loading fails. kiki keeps the
+ * procedural model until her AI model is generated.
+ */
+let zaizaiModel: Promise<THREE.Group> | null = null;
+
+function loadZaizaiModel(): Promise<THREE.Group> {
+  if (!zaizaiModel) {
+    const loader = new GLTFLoader();
+    loader.setMeshoptDecoder(MeshoptDecoder);
+    zaizaiModel = import('./zaizaiModel').then(async ({ ZAIZAI_GLB_BASE64 }) => {
+      const bin = atob(ZAIZAI_GLB_BASE64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return loader.parseAsync(bytes.buffer, '');
+    }).then((gltf) => {
+      const model = gltf.scene;
+      // Model faces +Z, ~1.99 tall, feet at y=-1.0: face -Z like the
+      // procedural cat, scale to ~1.85, feet on y=0.
+      const s = 1.85 / 1.987;
+      model.scale.setScalar(s);
+      model.rotation.y = Math.PI;
+      model.position.y = 0.998 * s;
+      model.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.castShadow = true;
+          const m = obj.material as THREE.MeshStandardMaterial;
+          if (m && 'envMapIntensity' in m) m.envMapIntensity = 0.55;
+        }
+      });
+      const wrap = new THREE.Group();
+      wrap.name = 'ai-cat';
+      wrap.add(model);
+      return wrap;
+    });
+    // A failed load must not poison later avatars forever, but also
+    // must not spam retries within a session: keep the rejection
+    // cached; procedural fallback covers it.
+    zaizaiModel.catch(() => { /* fallback stays */ });
+  }
+  return zaizaiModel;
+}
+
+function attachZaizaiModel(avatar: THREE.Group, root: THREE.Group): void {
+  loadZaizaiModel().then((model) => {
+    const ai = model.clone(true);
+    // Hide the procedural body parts; keep sprint trail + cosmetics.
+    for (const child of root.children) {
+      if (child.name !== 'sprint-trail' &&
+          !child.name.startsWith('cosmetic-')) {
+        child.visible = false;
+      }
+    }
+    root.add(ai);
+    avatar.userData.aiModel = true;
+    const mount = avatar.getObjectByName('held-weapon');
+    if (mount) mount.position.set(0.48, 0.62, -0.36);
+    if (avatar.userData.ghost) makeGhost(avatar);
+  }).catch(() => { /* keep procedural fallback */ });
+}
+
 export function buildCharacter(id: CharacterId): THREE.Group {
   const g = new THREE.Group();
-  const root = buildCat(id === 'zaizai' ? 'zaizai' : 'kiki'); // legacy ids -> kiki
+  const isZaizai = id === 'zaizai';
+  const root = buildCat(isZaizai ? 'zaizai' : 'kiki'); // legacy ids -> kiki
   g.add(root);
   g.add(buildHeldWeapons());
   for (const cosmetic of COSMETICS) {
@@ -411,6 +479,7 @@ export function buildCharacter(id: CharacterId): THREE.Group {
     if (obj instanceof THREE.Mesh) obj.castShadow = true;
   });
   if (!defaultDetailHigh) setCharacterDetail(g, false);
+  if (isZaizai) attachZaizaiModel(g, root);
   return g;
 }
 /**
@@ -574,6 +643,7 @@ export function setCosmetic(avatar: THREE.Group, cosmeticId: string | undefined)
 
 /** Turn an avatar into a translucent ghost (best-run replay). */
 export function makeGhost(avatar: THREE.Group): void {
+  avatar.userData.ghost = true;
   avatar.traverse((obj) => {
     if (obj instanceof THREE.Mesh) {
       obj.castShadow = false;

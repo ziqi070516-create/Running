@@ -1341,6 +1341,12 @@ export class Game {
         : sprinting ? 0.24 : hSpeed > 0.4 ? 0.14 : 0;
       body.rotation.x = -lean - this.remotePushTilt * 0.55;
       body.rotation.z = this.remotePushTilt * 0.35;
+      // Static AI model has no limbs to swing: whole-body waddle
+      // roll + extra hop sells the run instead.
+      if (this.remoteAvatar.userData.aiModel && !airborne && hSpeed > 0.4) {
+        body.rotation.z += Math.sin(t) * (sprinting ? 0.09 : 0.07);
+        body.position.y += Math.abs(Math.cos(t)) * 0.03;
+      }
     }
     for (const [name, phase] of [['arm-l', 0], ['arm-r', Math.PI]] as const) {
       const arm = this.remoteAvatar.getObjectByName(name);
@@ -1433,9 +1439,12 @@ export class Game {
       swingArc = Math.sin((1 - this.remoteSwingTimer / 0.32) * Math.PI);
     }
     if (mount) {
+      // AI cat is wider with paws lower: hip mount sits by its paw.
+      const ai = !!this.remoteAvatar.userData.aiModel;
       const target = this.remoteAiming
-        ? new THREE.Vector3(0.32, 1.26, -0.34)
-        : new THREE.Vector3(0.5, 0.7 + (body ? body.position.y : 0), -0.24);
+        ? new THREE.Vector3(ai ? 0.34 : 0.32, ai ? 1.22 : 1.26, ai ? -0.42 : -0.34)
+        : new THREE.Vector3(ai ? 0.48 : 0.5,
+            (ai ? 0.62 : 0.7) + (body ? body.position.y : 0), ai ? -0.36 : -0.24);
       target.y -= reloadK * 0.2;
       target.x -= reloadK * 0.08 + swingArc * 0.38;
       target.y += swingArc * 0.12;
@@ -1570,7 +1579,12 @@ export class Game {
     this.ghostPrevPos.copy(pos);
     this.ghostAnimTime += dt * (speed > 0.4 ? 11 : 2.5);
     const body = this.ghostAvatar.children[0];
-    if (body) body.position.y = Math.abs(Math.sin(this.ghostAnimTime)) * 0.04;
+    if (body) {
+      body.position.y = Math.abs(Math.sin(this.ghostAnimTime)) * 0.04;
+      // Static AI model: waddle roll instead of limb swing.
+      body.rotation.z = this.ghostAvatar.userData.aiModel && speed > 0.4
+        ? Math.sin(this.ghostAnimTime) * 0.07 : 0;
+    }
     for (const [name, phase] of [['arm-l', 0], ['arm-r', Math.PI]] as const) {
       const arm = this.ghostAvatar.getObjectByName(name);
       if (arm) arm.rotation.x = Math.sin(this.ghostAnimTime + phase) * 0.7;
