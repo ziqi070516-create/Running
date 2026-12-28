@@ -5,7 +5,10 @@ export type NetMessage =
   | { type: 'hello'; name: string; character?: string; cosmetic?: string }
   // weapon/aim/fire: held-weapon display on the remote cat. Optional so
   // older builds (no fields) still parse; receivers default to rifle.
-  | { type: 'state'; x: number; y: number; z: number; yaw: number; level: number; elapsed: number; raceId?: number; countdown?: number; events?: string[]; weapon?: string; aim?: boolean; fire?: boolean }
+  // reload: 0..1 reload progress, -1/absent = not reloading.
+  // swing: monotonic knife-swing counter; receivers animate on increase.
+  // swingT: 0..1 swing phase so the peer aligns mid-slash despite latency.
+  | { type: 'state'; x: number; y: number; z: number; yaw: number; level: number; elapsed: number; raceId?: number; countdown?: number; events?: string[]; weapon?: string; aim?: boolean; fire?: boolean; reload?: number; swing?: number; swingT?: number }
   | { type: 'start'; level: number; raceId?: number; msUntilStart?: number }
   | { type: 'finish'; time: number; msUntilEnd?: number }
   | { type: 'level'; level: number }

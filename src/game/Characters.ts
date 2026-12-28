@@ -149,7 +149,28 @@ function buildHeldWeapons(): THREE.Group {
     guns[id].muzzle.add(flash);
     mount.add(model);
   }
+  // Knife slash trail: translucent arc swept in front of the cat,
+  // shown (opacity by swing phase) while the peer's swing animates.
+  const trail = new THREE.Mesh(
+    new THREE.TorusGeometry(0.85, 0.05, 8, 28, 2.0),
+    new THREE.MeshBasicMaterial({ color: 0xbfefff, transparent: true,
+      opacity: 0, depthWrite: false }));
+  trail.name = 'knife-trail';
+  trail.position.set(0.1, 0.05, -0.35);
+  trail.rotation.set(0.3, 0.5, -0.6);
+  trail.visible = false;
+  mount.add(trail);
   return mount;
+}
+
+/** Knife trail intensity 0..1 (0 hides it) for the remote swing anim. */
+export function setKnifeTrail(avatar: THREE.Group, k: number): void {
+  const trail = avatar.getObjectByName('knife-trail');
+  if (!trail) return;
+  trail.visible = k > 0.02;
+  if (trail instanceof THREE.Mesh) {
+    (trail.material as THREE.MeshBasicMaterial).opacity = 0.75 * k;
+  }
 }
 
 const GUN_IDS: GunId[] = ['knife', 'pistol', 'rifle', 'shotgun', 'sniper'];

@@ -48,6 +48,8 @@ export const WEAPONS: WeaponSpec[] = [
 export class Weapon {
   public currentIndex = 0;
   public isReloading = false;
+  /** Monotonic knife-swing counter, synced so the peer sees the slash. */
+  public swingCount = 0;
 
   private readonly ammoByWeapon: number[] = WEAPONS.map((w) => Math.max(0, w.maxAmmo));
   private readonly gunGroup = new THREE.Group();
@@ -105,6 +107,11 @@ export class Weapon {
   }
 
   public setEffects(effects: Effects): void { this.effects = effects; }
+
+  /** 0..1 knife-swing phase, -1 when not swinging (peer anim sync). */
+  public get swingProgress(): number {
+    return this.swingTimer > 0 ? 1 - this.swingTimer / 0.32 : -1;
+  }
 
   public get reloadProgress(): number {
     if (!this.isReloading || this.spec.reloadDuration <= 0) return 0;
@@ -196,6 +203,7 @@ export class Weapon {
     if (this.isKnife) {
       this.fireCooldown = this.spec.fireInterval;
       this.swingTimer = 0.32;
+      this.swingCount++;
       // Melee: raycast a short reach from the camera.
       this.raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
       this.raycaster.far = 3.2;

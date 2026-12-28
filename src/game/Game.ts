@@ -7,7 +7,7 @@ import { UI } from './UI';
 import { TouchControls } from './TouchControls';
 import { Net } from './Net';
 import { buildNameSprite } from './Nailong';
-import { buildCharacter, setHeldWeapon, setHeldFlash, setCosmetic,
+import { buildCharacter, setHeldWeapon, setHeldFlash, setKnifeTrail, setCosmetic,
   makeGhost, COSMETICS, type CharacterId, type CosmeticId } from './Characters';
 import { Effects } from './Effects';
 import { Sound } from './Sound';
@@ -67,6 +67,9 @@ export class Game {
   private remoteAiming = false;
   private remoteFiring = false;
   private remoteFlashTimer = 0;
+  private remoteReload = -1; // 0..1 progress, -1 = not reloading
+  private remoteSwingSeen = 0;
+  private remoteSwingTimer = 0;
   // Ghost replay (step 4): best single-player run per level.
   private ghostAvatar: THREE.Group | null = null;
   private ghostData: { time: number; samples: number[][] } | null = null;
@@ -1041,6 +1044,19 @@ export class Game {
         }
         this.remoteAiming = !!msg.aim;
         this.remoteFiring = !!msg.fire;
+        // Reload progress + knife swings. Older builds send neither:
+        // absent reload = not reloading, absent swing = no slash anim.
+        this.remoteReload = typeof msg.reload === 'number' ? msg.reload : -1;
+        if (typeof msg.swing === 'number') {
+          if (msg.swing > this.remoteSwingSeen) {
+            // Align to the sender's swing phase so latency doesn't
+            // restart the slash from zero on this screen.
+            const phase = typeof msg.swingT === 'number' && msg.swingT >= 0
+              ? Math.min(1, msg.swingT) : 0;
+            this.remoteSwingTimer = 0.32 * (1 - phase);
+          }
+          this.remoteSwingSeen = msg.swing;
+        }
         // Host: guest state carrying our raceId proves it entered the
         // race, so stop resending start.
         if (this.net.isHost && msg.raceId && msg.raceId === this.lastRaceId &&
@@ -1217,17 +1233,41 @@ export class Game {
     if (trail) trail.visible = sprinting;
     // Held weapon: bob with the body, raise to eye level when aiming,
     // muzzle flash flickers while the peer holds the trigger.
+    // Reload: gun dips + cants (sin over the synced progress, so the
+    // duration matches the weapon) and the left paw reaches to the mag.
+    // Knife swing: 0.32s slash arc across the body with a trail.
     const mount = this.remoteAvatar.getObjectByName('held-weapon');
+    const reloadK = this.remoteReload >= 0
+      ? Math.sin(Math.min(1, this.remoteReload) * Math.PI) : 0;
+    let swingArc = 0;
+    if (this.remoteSwingTimer > 0) {
+      this.remoteSwingTimer = Math.max(0, this.remoteSwingTimer - dt);
+      swingArc = Math.sin((1 - this.remoteSwingTimer / 0.32) * Math.PI);
+    }
     if (mount) {
       const target = this.remoteAiming
         ? new THREE.Vector3(0.32, 1.26, -0.34)
         : new THREE.Vector3(0.5, 0.82 + (body ? body.position.y - 0.62 : 0), -0.22);
-      mount.position.lerp(target, Math.min(1, dt * 12));
-      mount.rotation.x = this.remoteAiming ? 0.04 : -0.05;
+      target.y -= reloadK * 0.2;
+      target.x -= reloadK * 0.08 + swingArc * 0.38;
+      target.y += swingArc * 0.12;
+      target.z -= swingArc * 0.18;
+      // Swing snaps (no lerp lag), everything else eases.
+      if (swingArc > 0) mount.position.copy(target);
+      else mount.position.lerp(target, Math.min(1, dt * 12));
+      mount.rotation.set(
+        (this.remoteAiming ? 0.04 : -0.05) - reloadK * 0.55 - swingArc * 0.3,
+        swingArc * 0.8,
+        reloadK * 0.4 - swingArc * 1.6);
     }
-    if (this.remoteAiming) {
+    setKnifeTrail(this.remoteAvatar, this.remoteWeapon === 'knife' ? swingArc : 0);
+    if (this.remoteAiming || swingArc > 0) {
       const arm = this.remoteAvatar.getObjectByName('arm-r');
-      if (arm) arm.rotation.x = -1.3;
+      if (arm) arm.rotation.x = swingArc > 0 ? -1.1 - swingArc * 0.7 : -1.3;
+    }
+    if (reloadK > 0.05) {
+      const armL = this.remoteAvatar.getObjectByName('arm-l');
+      if (armL) armL.rotation.x = -0.95 * reloadK;
     }
     this.remoteFlashTimer -= dt;
     if (this.remoteFiring && this.remoteFlashTimer <= 0) {
@@ -1953,6 +1993,8 @@ export class Game {
           events: [...this.triggeredEvents, ...this.pendingEvents],
           weapon: this.weapon.spec.id, aim: this.aiming,
           fire: this.isFiring && this.weapon.spec.id !== 'knife',
+          reload: this.weapon.isReloading ? this.weapon.reloadProgress : -1,
+          swing: this.weapon.swingCount, swingT: this.weapon.swingProgress,
         });
       }
     }
