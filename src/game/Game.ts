@@ -50,6 +50,7 @@ export class Game {
   private stateSendTimer = 0;
   private lastPointerType = 'mouse';
   private lastTouchAt = 0;
+  private genuineMouseAt = 0;
   private suppressUnlockPause = false;
   private avatarAnimTime = 0;
   private portalCooldown = 0;
@@ -400,7 +401,7 @@ export class Game {
     });
 
     window.addEventListener('mousedown', (e) => {
-      if (this.touchMode) return; // synthetic mouse events from taps
+      if (this.mouseInputBlocked()) return; // synthetic mouse events from taps
       if (e.button !== 0 || this.state !== 'playing' || this.onlineOverlay) return;
       // Clicks on UI buttons (pause / fire / jump / reload, menu) are not shots.
       const target = e.target as HTMLElement | null;
@@ -421,7 +422,8 @@ export class Game {
       // has no Pointer Lock API): moving the mouse turns the view, no
       // button hold needed. Edge-turn in the game loop covers the screen
       // boundary, where the cursor can travel no further.
-      if (this.state !== 'playing' || this.touchMode) return;
+      if (this.state !== 'playing') return;
+      if (this.touchMode && performance.now() - this.genuineMouseAt >= 1500) return;
       if (document.pointerLockElement === this.canvas) return;
       const last = this.mouseLastPos;
       this.mouseLastPos = { x: e.clientX, y: e.clientY };
@@ -450,7 +452,7 @@ export class Game {
     // cancel. Hold-to-aim broke firing on iPad Safari, where holding the
     // right button swallows the left-button mousedown.
     window.addEventListener('mousedown', (e) => {
-      if (e.button === 2 && this.state === 'playing' && !this.onlineOverlay && !this.touchMode) {
+      if (e.button === 2 && this.state === 'playing' && !this.onlineOverlay && !this.mouseInputBlocked()) {
         this.toggleAim();
       }
     });
@@ -673,16 +675,43 @@ export class Game {
     // Empty/unknown pointerType: keep whatever we knew.
   }
 
+  // A genuine mouse (pointerdown/pointermove with pointerType mouse/pen;
+  // tap-synthesized compat events never produce those) takes over input
+  // mode. Without this, an iPad with keyboard+mouse is classified touch
+  // (coarse primary pointer) and its real mouse fire/aim/hover all get
+  // swallowed by the synthetic-event guard.
+  private noteGenuineMouse(): void {
+    this.genuineMouseAt = performance.now();
+    this.lastPointerType = 'mouse';
+    if (this.state === 'playing' && this.touchMode && this.touchOverride !== 'on') {
+      this.touchMode = false;
+      this.touchControls.hide();
+    }
+  }
+
+  // Block only tap echoes: in touch mode, a mousedown shortly after a
+  // real touch with no genuine mouse activity around it. A real mouse
+  // click (genuine pointerdown just before, or no recent touch at all)
+  // always fires/aims.
+  private mouseInputBlocked(): boolean {
+    if (!this.touchMode) return false;
+    const now = performance.now();
+    return now - this.lastTouchAt < 1500 && now - this.genuineMouseAt >= 1500;
+  }
+
   private shouldShowTouch(): boolean {
     if (this.touchOverride === 'on') return true;
     if (this.touchOverride === 'off') return false;
     if (this.lastPointerType === 'touch') return true;
-    // Phone/tablet without a fine pointer (mouse): always show buttons,
+    if (this.lastPointerType === 'mouse' && this.genuineMouseAt > 0) return false;
+    // Phone/tablet without any fine pointer (mouse): always show buttons,
     // even if we never saw a touch pointerdown (e.g. guest joined and
-    // the host started before they tapped anything else).
+    // the host started before they tapped anything else). any-pointer,
+    // not pointer: an iPad's primary pointer stays coarse even with a
+    // mouse attached.
     const coarse = window.matchMedia('(pointer: coarse)').matches;
-    const fine = window.matchMedia('(pointer: fine)').matches;
-    return coarse && !fine;
+    const anyFine = window.matchMedia('(any-pointer: fine)').matches;
+    return coarse && !anyFine;
   }
 
   private enterPlayingState(showTouch: boolean): void {
@@ -887,7 +916,16 @@ export class Game {
       this.net.joinRoom(code, myName());
     });
     window.addEventListener('pointerdown', (e) => {
-      this.notePointerType(e.pointerType);
+      if (e.pointerType === 'mouse' || e.pointerType === 'pen') {
+        this.noteGenuineMouse();
+      } else {
+        this.notePointerType(e.pointerType);
+      }
+    });
+    window.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'mouse' || e.pointerType === 'pen') {
+        this.noteGenuineMouse();
+      }
     });
     window.addEventListener('touchstart', () => {
       this.notePointerType('touch');
