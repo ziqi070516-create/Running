@@ -55,6 +55,9 @@ export class Game {
   private avatarAnimTime = 0;
   private portalCooldown = 0;
   private pushCooldown = 0;
+  private shotgunBoostCd = 0;
+  private shotgunBoostUsedAir = false;
+  private sniperGateToastAt = 0;
   private remotePushTilt = 0;
   private lastRaceId = 0;
   private startResendTimer: ReturnType<typeof setInterval> | null = null;
@@ -341,6 +344,9 @@ export class Game {
       } else if (eventId.endsWith('-shortcut')) {
         this.sound.eventShortcut();
         this.ui.showToast('🟣 捷径门已打开，冲过去！');
+      } else if (eventId.endsWith('-sniper')) {
+        this.sound.eventShortcut();
+        this.ui.showToast('🔵 狙击门已打开，冲过去！');
       }
     }
     if (fromPos) this.fireEventBeam(fromPos, eventId);
@@ -359,7 +365,7 @@ export class Game {
     }
     const geo = new THREE.BufferGeometry().setFromPoints([from, dest]);
     this.eventBeam = new THREE.Line(geo, new THREE.LineBasicMaterial({
-      color: eventId.endsWith('-lift') ? 0xff6b2c : 0xa78bfa,
+      color: eventId.endsWith('-lift') ? 0xff6b2c : eventId.endsWith('-sniper') ? 0x22d3ee : 0xa78bfa,
       transparent: true, opacity: 0.95,
     }));
     this.scene.add(this.eventBeam);
@@ -957,7 +963,7 @@ export class Game {
     };
     this.net.onConnected = () => {
       if (!this.remoteAvatar) {
-        this.remoteAvatar = buildCharacter((this.net.peerCharacter as CharacterId) || 'nailong');
+        this.remoteAvatar = buildCharacter((this.net.peerCharacter as CharacterId) || 'zaizai');
         this.remoteAvatar.userData.character = this.net.peerCharacter;
         this.remoteAvatar.position.copy(this.remoteTarget);
         this.scene.add(this.remoteAvatar);
@@ -1058,7 +1064,7 @@ export class Game {
     document.querySelectorAll('.character-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         (btn as HTMLButtonElement).blur();
-        this.net.myCharacter = (btn as HTMLElement).dataset.character || 'nailong';
+        this.net.myCharacter = (btn as HTMLElement).dataset.character || 'zaizai';
         document.querySelectorAll('.character-btn').forEach((b) =>
           b.classList.toggle('active', b === btn));
         if (this.net.connected) {
@@ -1127,6 +1133,8 @@ export class Game {
       const arm = this.remoteAvatar.getObjectByName(name);
       if (arm) arm.rotation.x = Math.sin(t + phase) * 0.7;
     }
+    const tail = this.remoteAvatar.getObjectByName('tail');
+    if (tail) tail.rotation.z = 1.2 + Math.sin(t * 0.9) * 0.35;
   }
 
   /** Online shove: knock the other racer sideways/back if close enough. */
@@ -1440,10 +1448,37 @@ export class Game {
     this.sound.shoot(this.weapon.spec.id);
     // Light camera kick scaled by weapon recoil.
     this.player.addShake(this.weapon.spec.recoil * 0.55);
+    // Shotgun personality: recoil boost. Only on a real target hit
+    // (>=2 pellets, close range), only mid-air, once per airborne
+    // stretch, 1.6s cooldown, vy hard-capped in Player.recoilBoost —
+    // a capped double jump, not a checkpoint skip. The cap lives in
+    // shared code, so online peers get the same ceiling; the sniper
+    // door itself syncs through the host-authoritative event protocol.
+    if (this.weapon.spec.id === 'shotgun' && !this.player.isGrounded &&
+        !this.shotgunBoostUsedAir && this.shotgunBoostCd <= 0 &&
+        result.targetPelletHits >= 2 && result.hitPoint &&
+        result.hitPoint.distanceTo(this.player.position) <= 20) {
+      this.player.recoilBoost();
+      this.shotgunBoostUsedAir = true;
+      this.shotgunBoostCd = 1.6;
+      this.player.addShake(0.14);
+      this.sound.comboBoost();
+      this.ui.showToast('💥 后座助跳！');
+    }
 
     if (result.hitDetails.length > 0) {
       this.ui.flashCrosshair();
       for (const detail of result.hitDetails) {
+        // Sniper anchors only break to a sniper round; other weapons
+        // spark off so the gate reads clearly.
+        if (this.targets.kindOf(detail.mesh) === 'sniper' &&
+            this.weapon.spec.id !== 'sniper') {
+          if (performance.now() - this.sniperGateToastAt > 2500) {
+            this.sniperGateToastAt = performance.now();
+            this.ui.showToast('🔵 青环锚点需要狙击枪！按 4 切狙击');
+          }
+          continue;
+        }
         const outcome = this.targets.handleHit(detail.mesh);
         if (!outcome.destroyed) continue;
         this.combo += 1;
@@ -1457,7 +1492,8 @@ export class Game {
         this.addScore(detail.weak ? 250 : outcome.kind === 'gate' ? 100 : 150,
           detail.weak ? '🎯 弱点暴击'
             : outcome.kind === 'lift' ? '🟠 升平台靶'
-            : outcome.kind === 'shortcut' ? '🟣 捷径靶' : '靶子击爆', detail.weak);
+            : outcome.kind === 'shortcut' ? '🟣 捷径靶'
+            : outcome.kind === 'sniper' ? '🔵 狙击锚点' : '靶子击爆', detail.weak);
         // 连中三靶短暂加速 (every 3rd consecutive hit).
         if (this.combo % 3 === 0) {
           this.player.boost(2.2);
@@ -1637,7 +1673,11 @@ export class Game {
 
       const isMoving =
         Math.abs(this.player.velocity.x) > 0.2 || Math.abs(this.player.velocity.z) > 0.2;
-      if (this.weapon.update(dt, isMoving && this.player.isGrounded)) {
+      if (this.shotgunBoostCd > 0) this.shotgunBoostCd -= dt;
+      if (this.player.isGrounded) this.shotgunBoostUsedAir = false;
+      const reloadScale = this.weapon.spec.id === 'pistol' &&
+        !this.player.isGrounded ? 2 : 1;
+      if (this.weapon.update(dt, isMoving && this.player.isGrounded, reloadScale)) {
         this.sound.reloadDone();
       }
       this.ui.updateBoost(this.player.boostRemaining / 2.2);
@@ -1711,7 +1751,8 @@ export class Game {
     const angle = Math.atan2(cx - window.innerWidth / 2, -(cy - window.innerHeight / 2)) * 180 / Math.PI;
     if (dist > 4) {
       const color = nearest?.kind === 'lift' ? '#ff6b2c'
-        : nearest?.kind === 'shortcut' ? '#a78bfa' : '';
+        : nearest?.kind === 'shortcut' ? '#a78bfa'
+        : nearest?.kind === 'sniper' ? '#06b6d4' : '';
       this.ui.showIndicator(cx, cy, onScreen ? 0 : angle, dist, onScreen ? '◆' : '▲', color);
     } else {
       this.ui.hideIndicator();

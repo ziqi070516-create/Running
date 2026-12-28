@@ -686,15 +686,26 @@ export class World {
     this.addShortcutDoor(door[0], door[1], door[2], eventId);
   }
 
+  /** Sniper door (step 3): cyan glass door + straight bridge, opened
+   *  only by shooting the far cyan scope-ring anchor with the sniper.
+   *  Bridges land at/after the next checkpoint, never past one. */
+  private addSniperDoor(eventId: string,
+                        bridge: [number, number, number, number, number],
+                        door: [number, number, number]): void {
+    const [bx, by, bz, bw, bd] = bridge;
+    this.addEventPlatform(bx, by, bz, bw, bd, eventId, 0);
+    this.addShortcutDoor(door[0], door[1], door[2], eventId, true);
+  }
+
   /** Glass shortcut door with orange frame, double chevron and a lock
    *  marker; slides open when the shortcut event fires. */
-  private addShortcutDoor(x: number, topY: number, z: number, eventId = 'l1-shortcut'): void {
+  private addShortcutDoor(x: number, topY: number, z: number, eventId = 'l1-shortcut', sniper = false): void {
     const group = new THREE.Group();
     const glass = new THREE.Mesh(
       new THREE.BoxGeometry(3.0, 3.4, 0.12),
       new THREE.MeshStandardMaterial({
-        color: 0xe9d5ff, transparent: true, opacity: 0.38, roughness: 0.15,
-        emissive: 0x8b5cf6, emissiveIntensity: 0.25, depthWrite: false,
+        color: sniper ? 0xcffafe : 0xe9d5ff, transparent: true, opacity: 0.38, roughness: 0.15,
+        emissive: sniper ? 0x06b6d4 : 0x8b5cf6, emissiveIntensity: 0.25, depthWrite: false,
       }));
     glass.position.y = 1.7;
     glass.name = 'door-glass';
@@ -719,7 +730,8 @@ export class World {
     }
     // Lock marker: purple shackle + body = "shoot the purple target first".
     const lockMat = new THREE.MeshStandardMaterial({
-      color: 0x8b5cf6, emissive: 0x8b5cf6, emissiveIntensity: 0.6, roughness: 0.35,
+      color: sniper ? 0x06b6d4 : 0x8b5cf6,
+      emissive: sniper ? 0x06b6d4 : 0x8b5cf6, emissiveIntensity: 0.6, roughness: 0.35,
     });
     const lockBody = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.5, 0.18), lockMat);
     lockBody.position.set(0, 0.75, 0.16);
@@ -1249,6 +1261,9 @@ export class World {
     this.addBlinkPlatform(0, 5.4, -43.5, 0, 4.4);
     // Shortcut: purple target bridges over the blink pair.
     this.addShortcut('l5-shortcut', [0.5, 5.9, -46, 3.2, 12], [-1.5, 5.0, -40.5]);
+    // Sniper door: from the speed-pad platform over the moving
+    // platform to the checkpoint island (anchor far above it).
+    this.addSniperDoor('l5-sniper', [0.2, 6.5, -64, 3.2, 16], [2, 6.2, -56.5]);
     this.addBlinkPlatform(3.5, 5.8, -48, 0.35, 4.4);
     this.addStar(3.5, 7.6, -48);
     this.addPlatform(3.5, 6.2, -54, 6.5, 5.5, this.matPlatformAlt);
@@ -1413,6 +1428,9 @@ export class World {
     this.addMovingPlatform(0, 9.4, -121, 'x', 4, 1.3);
     // Shortcut: purple target bridges past the moving platform.
     this.addShortcut('l8-shortcut', [0, 9.6, -121, 3.2, 12], [-2.5, 9.0, -116.5]);
+    // Sniper door: last checkpoint island straight to the finish
+    // platform, skipping the bounce-pad segment.
+    this.addSniperDoor('l8-sniper', [1.5, 10.4, -139, 3.2, 18], [2.5, 9.8, -130.5]);
     this.addPlatform(3.5, 9.8, -127.5, 6.5, 5.5);
     this.addCheckpoint(2.5, 9.8, -126.5, 0);
     this.addBridge(1.5, 10.0, -134.5, 3.4, 8);
@@ -1617,6 +1635,8 @@ export class World {
     this.addStar(-3.5, 15.0, -89.5);
     // Shortcut: purple target bridges past elevator + portal.
     this.addShortcut('l11-shortcut', [-1.5, 13.0, -104, 3.2, 22], [-2.5, 13.2, -91.5]);
+    // Sniper door: over the blink pair to the checkpoint island.
+    this.addSniperDoor('l11-sniper', [0, 12.8, -81, 3.2, 16], [2, 12.0, -74.5]);
     this.addMovingPlatform(0, 15.0, -96, 'y', 2.4, 1.2);
     this.addPlatform(0, 17.6, -103, 7, 6);
     this.addPortal(0, 17.6, -104.5, new THREE.Vector3(0, 12.3, -117), 0);
@@ -1704,6 +1724,9 @@ export class World {
     this.addGrappleAnchor(-2, 18, -99);
     // Shortcut: purple target bridges past grapple + conveyor.
     this.addShortcut('l13-shortcut', [1, 13.2, -106, 3.2, 20], [2, 13.8, -94]);
+    // Sniper door: checkpoint island over ice + elevator to the
+    // next checkpoint island.
+    this.addSniperDoor('l13-sniper', [1.5, 13.0, -78, 3.2, 24], [0.5, 12.0, -66.5]);
     this.addPlatform(-4, 13.0, -106, 5.5, 5.5, this.matPlatformAlt);
     this.addStar(-2, 15.5, -102);
     this.addConveyor(-1, 12.6, -113, 5, 8, new THREE.Vector3(8, 0, -11.200000000000001));
@@ -1826,7 +1849,7 @@ export class World {
     this.addStar(-3, 3.2, -5.5);
     // --- Vertical slice: dual route + event targets (step 2) ---
     // Divergence sign on the checkpoint island.
-    this.addSign(-3.4, 4.4, -6.8, ['🟠 橙靶 → 高手路线', '白靶开桥 → 稳妥路线']);
+    this.addSign(-3.4, 4.4, -6.8, ['🟠 橙靶 → 高手路线', '白靶开桥 → 稳妥路线', '🔵 青环 → 狙击门']);
     // Lift steps (ghost until the orange diamond target is shot):
     // island edge x=4/topY1.8 up to the elevated pro line.
     this.addEventPlatform(5.2, 2.7, -6, 2.6, 2.6, 'l1-lift', 0);
@@ -1847,6 +1870,10 @@ export class World {
     // platform, skipping the bounce/high-platform detour.
     this.addEventPlatform(-3.4, 5.0, -59.5, 3.2, 14, 'l1-shortcut', 0);
     this.addShortcutDoor(-3.4, 4.4, -52.6);
+    // Sniper door (tutorial): cyan anchor above the finish platform,
+    // shot from the second checkpoint island; bridge runs beside the
+    // purple shortcut bridge straight to the finish island.
+    this.addSniperDoor('l1-sniper', [0.5, 5.2, -66, 3.2, 26], [-0.8, 4.4, -52.8]);
     this.addBridge(0, 1.8, -10.5, 3.4, 7);
     this.addPlatform(0, 2.0, -16.5, 6, 5, this.matPlatformAlt);
 

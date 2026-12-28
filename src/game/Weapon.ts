@@ -14,6 +14,8 @@ export interface FireResult {
   hitTargetMeshes: THREE.Object3D[];
   hitPoint: THREE.Vector3 | null;
   hitDetails: HitDetail[];
+  /** Pellets that struck a target (shotgun recoil-boost gate). */
+  targetPelletHits: number;
   /** True when the trigger was pulled on an empty magazine. */
   dryFire: boolean;
 }
@@ -28,14 +30,16 @@ export interface WeaponSpec {
   spread: number;
   recoil: number;
   speedMultiplier: number;
+  /** Parkour personality shown in weapon select. */
+  trait: string;
 }
 
 export const WEAPONS: WeaponSpec[] = [
-  { id: 'rifle', name: '🔫 步枪', maxAmmo: 30, fireInterval: 0.11, reloadDuration: 1.25, pellets: 1, spread: 0.004, recoil: 0.075, speedMultiplier: 1 },
-  { id: 'pistol', name: '🔫 手枪', maxAmmo: 12, fireInterval: 0.22, reloadDuration: 0.9, pellets: 1, spread: 0.002, recoil: 0.05, speedMultiplier: 1.05 },
-  { id: 'shotgun', name: '💥 霰弹枪', maxAmmo: 6, fireInterval: 0.75, reloadDuration: 1.8, pellets: 7, spread: 0.045, recoil: 0.16, speedMultiplier: 0.97 },
-  { id: 'sniper', name: '🎯 狙击枪', maxAmmo: 5, fireInterval: 1.1, reloadDuration: 2.0, pellets: 1, spread: 0, recoil: 0.2, speedMultiplier: 0.95 },
-  { id: 'knife', name: '🗡️ 匕首', maxAmmo: -1, fireInterval: 0.38, reloadDuration: 0, pellets: 0, spread: 0, recoil: 0, speedMultiplier: 1.18 },
+  { id: 'rifle', name: '🔫 步枪', maxAmmo: 30, fireInterval: 0.11, reloadDuration: 1.25, pellets: 1, spread: 0.004, recoil: 0.075, speedMultiplier: 1, trait: '移速基准 · 最稳' },
+  { id: 'pistol', name: '🔫 手枪', maxAmmo: 12, fireInterval: 0.22, reloadDuration: 0.9, pellets: 1, spread: 0.002, recoil: 0.05, speedMultiplier: 1.08, trait: '移速 +8% · 空中换弹快' },
+  { id: 'shotgun', name: '💥 霰弹枪', maxAmmo: 6, fireInterval: 0.75, reloadDuration: 1.8, pellets: 7, spread: 0.045, recoil: 0.16, speedMultiplier: 0.97, trait: '移速 -3% · 命中后座助跳' },
+  { id: 'sniper', name: '🎯 狙击枪', maxAmmo: 5, fireInterval: 1.1, reloadDuration: 2.0, pellets: 1, spread: 0, recoil: 0.2, speedMultiplier: 0.94, trait: '移速 -6% · 打青环开狙击门' },
+  { id: 'knife', name: '🗡️ 匕首', maxAmmo: -1, fireInterval: 0.38, reloadDuration: 0, pellets: 0, spread: 0, recoil: 0, speedMultiplier: 1.2, trait: '移速 +20% · 跑得最快' },
 ];
 
 /** Weapon inventory: rifle / pistol / shotgun / sniper / knife, free switching. */
@@ -267,7 +271,7 @@ export class Weapon {
     targetMeshes: THREE.Object3D[],
     obstacleMeshes: THREE.Object3D[]
   ): FireResult {
-    const none: FireResult = { fired: false, hitTargetMesh: null, hitTargetMeshes: [], hitPoint: null, hitDetails: [], dryFire: false };
+    const none: FireResult = { fired: false, hitTargetMesh: null, hitTargetMeshes: [], hitPoint: null, hitDetails: [], targetPelletHits: 0, dryFire: false };
     if (this.isReloading || this.fireCooldown > 0) return none;
 
     if (this.isKnife) {
@@ -295,6 +299,7 @@ export class Weapon {
         hitTargetMeshes: hitTargetMesh ? [hitTargetMesh] : [], hitPoint,
         hitDetails: hitTargetMesh && hitPoint
           ? [{ mesh: hitTargetMesh, point: hitPoint, weak: hits[0].object.name === 'weak-core' }] : [],
+        targetPelletHits: hitTargetMesh ? 1 : 0,
         dryFire: false,
       };
     }
@@ -317,6 +322,7 @@ export class Weapon {
     this.muzzleLight.intensity = 3.0;
 
     const targetSet = new Set(targetMeshes);
+    let targetPelletHits = 0;
     const hitMeshes: THREE.Object3D[] = [];
     const hitDetails: HitDetail[] = [];
     let hitPoint: THREE.Vector3 | null = null;
@@ -347,6 +353,7 @@ export class Weapon {
       while (curr) {
         if (targetSet.has(curr)) {
           hitThisPellet = true;
+          targetPelletHits += 1;
           if (!hitMeshes.includes(curr)) {
             hitMeshes.push(curr);
             hitDetails.push({
@@ -366,6 +373,7 @@ export class Weapon {
       hitTargetMeshes: hitMeshes,
       hitPoint,
       hitDetails,
+      targetPelletHits,
       dryFire: false,
     };
   }
@@ -380,7 +388,7 @@ export class Weapon {
     this.effects?.sparks(point, isTargetHit ? 0xff8fab : 0xffd166);
   }
 
-  public update(dt: number, isMoving: boolean): boolean {
+  public update(dt: number, isMoving: boolean, reloadScale = 1): boolean {
     let reloadCompleted = false;
     if (this.fireCooldown > 0) this.fireCooldown = Math.max(0, this.fireCooldown - dt);
     if (this.muzzleTimer > 0) {
@@ -391,7 +399,9 @@ export class Weapon {
       }
     }
     if (this.isReloading) {
-      this.reloadTimer -= dt;
+      // Pistol personality: reloads twice as fast mid-air (Game passes
+      // reloadScale=2 while airborne with the pistol out).
+      this.reloadTimer -= dt * reloadScale;
       if (this.reloadTimer <= 0) {
         this.isReloading = false;
         this.ammoByWeapon[this.currentIndex] = this.maxAmmo;

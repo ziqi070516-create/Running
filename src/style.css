@@ -413,6 +413,10 @@ body.online #touch-actions #btn-push { display: flex; }
 .chapter.ch1 .chapter-dot { background: linear-gradient(135deg, #7cc0ec, #ffd9a8); }
 .chapter.ch2 .chapter-dot { background: linear-gradient(135deg, #ff9e57, #ff5c8a); }
 .chapter.ch3 .chapter-dot { background: linear-gradient(135deg, #34c79a, #ffd9a8); }
+/* Level cards: one unified color per chapter （晨光蓝 / 蜜桃橙粉 / 薄荷绿）. */
+.chapter.ch1 .level-btn { --h: 205 !important; --h2: 228; }
+.chapter.ch2 .level-btn { --h: 24 !important; --h2: 336; }
+.chapter.ch3 .level-btn { --h: 155 !important; --h2: 178; }
 .level-btn {
   position: relative; overflow: hidden; text-align: left;
   padding: 30px 10px 9px; border-radius: 16px; cursor: pointer;
@@ -424,7 +428,7 @@ body.online #touch-actions #btn-push { display: flex; }
 }
 .level-btn::before {
   content: ''; position: absolute; left: 0; right: 0; top: 0; height: 22px;
-  background: linear-gradient(135deg, hsl(var(--h, 24) 85% 62%), hsl(calc(var(--h, 24) + 42) 82% 54%));
+  background: linear-gradient(135deg, hsl(var(--h, 24) 85% 62%), hsl(var(--h2, 336) 82% 54%));
 }
 
 
@@ -448,6 +452,8 @@ body.online #touch-actions #btn-push { display: flex; }
   transition: transform 0.12s ease;
 }
 .weapon-btn:hover, .character-btn:hover { transform: translateY(-1px); }
+.weapon-btn { border-radius: 16px; padding: 8px 6px; line-height: 1.3; }
+.weapon-btn small { display: block; font-size: 10px; font-weight: 700; opacity: 0.75; white-space: nowrap; }
 .weapon-btn.active, .character-btn.active {
   color: #fff; border: 0; background: var(--accent-grad);
   box-shadow: 0 10px 24px var(--accent-shadow);

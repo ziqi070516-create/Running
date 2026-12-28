@@ -141,6 +141,17 @@ export class Player {
     this.syncCamera();
   }
 
+  /**
+   * Shotgun recoil boost (step 3): mid-air target hits kick the player
+   * up like a capped double jump. vy is hard-capped so it can never
+   * out-climb a normal jump by more than ~0.9m (anti checkpoint-skip).
+   */
+  public recoilBoost(): void {
+    this.velocity.y = Math.min(Math.max(this.velocity.y, 0) + 4.4, 6.2);
+    this.isGrounded = false;
+    this.jumpBuffer = 0;
+  }
+
   public bounce(power: number): void {
     this.velocity.y = power;
     this.isGrounded = false;

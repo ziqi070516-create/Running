@@ -38,8 +38,8 @@ export class Net {
   public isHost = false;
   public roomCode = '';
   public peerName = '';
-  public myCharacter = 'nailong';
-  public peerCharacter = 'nailong';
+  public myCharacter = 'zaizai';
+  public peerCharacter = 'kiki';
 
   public onStatus: (status: NetStatus, detail: string) => void = () => {};
   public onMessage: (msg: NetMessage) => void = () => {};

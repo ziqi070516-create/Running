@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { makeGlowSprite } from './Effects';
 
-export type TargetKind = 'gate' | 'lift' | 'shortcut';
+export type TargetKind = 'gate' | 'lift' | 'shortcut' | 'sniper';
 
 interface GateTarget {
   mesh: THREE.Mesh;
@@ -66,6 +66,7 @@ export class TargetManager {
       this.addTarget(-1, 11.4, -83, 1);
       this.addTarget(3, 10.2, -80.5, 1);
       this.addTarget(7.4, 4.4, -5, -1, 'lift', 'l5-lift');
+      this.addTarget(-3, 14.0, -84, -1, 'sniper', 'l5-sniper');
       this.addTarget(0.5, 9.0, -46, -1, 'shortcut', 'l5-shortcut');
     } else if (level === 6) {
       this.addTarget(-4, 10.0, -59, 0);
@@ -89,6 +90,7 @@ export class TargetManager {
       this.addTarget(5.5, 13.2, -133.5, 1);
       this.addTarget(1.5, 12.2, -131.5, 1);
       this.addTarget(7.4, 5.6, -25, -1, 'lift', 'l8-lift');
+      this.addTarget(0, 16.5, -156, -1, 'sniper', 'l8-sniper');
       this.addTarget(0, 12.8, -121, -1, 'shortcut', 'l8-shortcut');
     } else if (level === 9) {
       this.addTarget(-4, 5.6, -30.5, 0);
@@ -108,6 +110,7 @@ export class TargetManager {
       this.addTarget(0, 21.0, -52.5, 0);
       this.addTarget(4, 19.8, -50, 0);
       this.addTarget(10.4, 14.0, -29, -1, 'lift', 'l11-lift');
+      this.addTarget(-3.5, 18.0, -96, -1, 'sniper', 'l11-sniper');
       this.addTarget(-1.5, 16.4, -104, -1, 'shortcut', 'l11-shortcut');
     } else if (level === 12) {
       this.addTarget(-4, 15.2, -31, 0);
@@ -121,6 +124,7 @@ export class TargetManager {
       this.addTarget(0, 16.4, -71.5, 0);
       this.addTarget(4, 15.2, -69, 0);
       this.addTarget(-11.4, 9.4, -22, -1, 'lift', 'l13-lift');
+      this.addTarget(3.5, 17.0, -98, -1, 'sniper', 'l13-sniper');
       this.addTarget(1, 16.4, -106, -1, 'shortcut', 'l13-shortcut');
     } else if (level === 14) {
       this.addTarget(-4, 5.0, -9.5, 0);
@@ -157,6 +161,7 @@ export class TargetManager {
       // checkpoint island to open a straight shortcut bridge.
       this.addTarget(6.9, 4.4, -6, -1, 'lift', 'l1-lift');
       this.addTarget(-3.4, 7.8, -58, -1, 'shortcut', 'l1-shortcut');
+      this.addTarget(-6, 13.0, -88, -1, 'sniper', 'l1-sniper');
     }
   }
 
@@ -168,13 +173,19 @@ export class TargetManager {
     // lift = orange diamond, white up-arrow, light pillar to the ghost
     //        steps below, gentle sway;
     // shortcut = purple hexagon, white door icon, visible drift track.
-    const bodyColor = kind === 'lift' ? 0xff6b2c : kind === 'shortcut' ? 0x8b5cf6 : 0xffffff;
+    const bodyColor = kind === 'lift' ? 0xff6b2c
+      : kind === 'shortcut' ? 0x8b5cf6
+      : kind === 'sniper' ? 0x06b6d4 : 0xffffff;
     const size = kind === 'gate' ? 1.05 : 1.25;
     const geo = kind === 'lift'
       ? new THREE.OctahedronGeometry(0.78, 0)
       : kind === 'shortcut'
         ? new THREE.CylinderGeometry(0.78, 0.78, 0.36, 6)
-        : new THREE.BoxGeometry(size, size, size);
+        : kind === 'sniper'
+          // Cyan scope ring: reads as "sniper only" from far away and
+          // cannot be confused with the orange grapple hook anchor.
+          ? new THREE.TorusGeometry(0.85, 0.16, 12, 36)
+          : new THREE.BoxGeometry(size, size, size);
     const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
       color: bodyColor, roughness: 0.35, metalness: 0.05,
       emissive: bodyColor, emissiveIntensity: kind === 'gate' ? 0.12 : 0.42,
@@ -219,12 +230,20 @@ export class TargetManager {
       frame.rotation.x = -Math.PI / 2;
       mesh.add(frame);
     }
+    if (kind === 'sniper') {
+      // Crosshair ticks inside the ring.
+      for (const [w, h, px, py] of [[0.12, 0.7, 0, 0], [0.7, 0.12, 0, 0]] as const) {
+        const tick = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.08), white);
+        tick.position.set(px, py, 0);
+        mesh.add(tick);
+      }
+    }
     const core = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.3, 0),
       new THREE.MeshStandardMaterial({
         color: 0xff5c8a, emissive: 0xe11d48, emissiveIntensity: 0.45, roughness: 0.3,
       }));
-    core.position.z = kind === 'shortcut' ? 0 : size / 2 + 0.1;
+    core.position.z = kind === 'shortcut' || kind === 'sniper' ? 0 : size / 2 + 0.1;
     if (kind === 'shortcut') core.position.y = 0.3;
     core.name = 'weak-core';
     mesh.add(core);
@@ -235,7 +254,18 @@ export class TargetManager {
     this.scene.add(mesh);
 
     const extras: THREE.Object3D[] = [];
-    if (kind === 'lift') {
+    if (kind === 'sniper') {
+      const pillar = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.1, 0.22, 4.6, 12, 1, true),
+        new THREE.MeshBasicMaterial({
+          color: 0x22d3ee, transparent: true, opacity: 0.3,
+          side: THREE.DoubleSide, depthWrite: false,
+        }));
+      pillar.position.set(x, y - 3.0, z);
+      pillar.name = 'event-pillar';
+      this.scene.add(pillar);
+      extras.push(pillar);
+    } else if (kind === 'lift') {
       // Orange light pillar linking the target to the ghost steps.
       const pillar = new THREE.Mesh(
         new THREE.CylinderGeometry(0.16, 0.3, 3.4, 12, 1, true),
@@ -296,6 +326,11 @@ export class TargetManager {
 
   public remainingInGate(gateId: number): number {
     return this.targets.filter((t) => t.gateId === gateId && t.alive).length;
+  }
+
+  /** Kind of a live target mesh (sniper-anchor weapon gating). */
+  public kindOf(hitMesh: THREE.Object3D): TargetKind | null {
+    return this.targets.find((t) => t.mesh === hitMesh && t.alive)?.kind ?? null;
   }
 
   public handleHit(hitMesh: THREE.Object3D): HitOutcome {
@@ -361,6 +396,12 @@ export class TargetManager {
         // Diamond sways gently so the up-arrow stays readable.
         t.mesh.rotation.y = Math.sin(this.time * 1.6 + t.bobPhase) * 0.45;
         t.mesh.scale.set(pulse, pulse * 1.45, pulse);
+        t.mesh.position.x = t.basePos.x;
+      } else if (t.kind === 'sniper') {
+        // Scope ring slowly rotates in place; no drift, it is a
+        // long-range precision shot.
+        t.mesh.rotation.z += dt * 0.7;
+        t.mesh.scale.setScalar(pulse);
         t.mesh.position.x = t.basePos.x;
       } else if (t.kind === 'shortcut') {
         // Hexagon slides along its visible track.
