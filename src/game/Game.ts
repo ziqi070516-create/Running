@@ -49,6 +49,8 @@ export class Game {
   private peerFinishTime: number | null = null;
   private stateSendTimer = 0;
   private lastPointerType = 'mouse';
+  private lastTouchAt = 0;
+  private suppressUnlockPause = false;
   private avatarAnimTime = 0;
   private portalCooldown = 0;
   private pushCooldown = 0;
@@ -335,7 +337,7 @@ export class Game {
         }
         return;
       }
-      this.lastPointerType = (e as PointerEvent).pointerType || 'mouse';
+      this.notePointerType((e as PointerEvent).pointerType);
       if (this.net.connected && !this.net.isHost && this.state !== 'paused') {
         this.ui.showToast('🐉 等房主点击开始竞速…');
         return;
@@ -375,8 +377,18 @@ export class Game {
       const locked = document.pointerLockElement === this.canvas;
       if (locked) {
         this.player.lookGraceUntil = performance.now() + 600;
-        this.enterPlayingState(false);
-      } else if (this.state === 'playing') {
+        if (this.shouldShowTouch()) {
+          // Pointer lock engaged on a touch device (synthetic mouse events
+          // from a tap can request it): touch controls win, drop the lock.
+          this.suppressUnlockPause = true;
+          document.exitPointerLock();
+          this.enterPlayingState(true);
+        } else {
+          this.enterPlayingState(false);
+        }
+      } else if (this.suppressUnlockPause) {
+        this.suppressUnlockPause = false;
+      } else if (this.state === 'playing' && !this.onlineOverlay) {
         this.pauseGame();
       }
     });
@@ -388,6 +400,7 @@ export class Game {
     });
 
     window.addEventListener('mousedown', (e) => {
+      if (this.touchMode) return; // synthetic mouse events from taps
       if (e.button !== 0 || this.state !== 'playing' || this.onlineOverlay) return;
       // Clicks on UI buttons (pause / fire / jump / reload, menu) are not shots.
       const target = e.target as HTMLElement | null;
@@ -408,7 +421,7 @@ export class Game {
       // has no Pointer Lock API): moving the mouse turns the view, no
       // button hold needed. Edge-turn in the game loop covers the screen
       // boundary, where the cursor can travel no further.
-      if (this.state !== 'playing') return;
+      if (this.state !== 'playing' || this.touchMode) return;
       if (document.pointerLockElement === this.canvas) return;
       const last = this.mouseLastPos;
       this.mouseLastPos = { x: e.clientX, y: e.clientY };
@@ -437,7 +450,7 @@ export class Game {
     // cancel. Hold-to-aim broke firing on iPad Safari, where holding the
     // right button swallows the left-button mousedown.
     window.addEventListener('mousedown', (e) => {
-      if (e.button === 2 && this.state === 'playing' && !this.onlineOverlay) {
+      if (e.button === 2 && this.state === 'playing' && !this.onlineOverlay && !this.touchMode) {
         this.toggleAim();
       }
     });
@@ -605,6 +618,12 @@ export class Game {
   }
 
   private requestPointerLockOrTouch(): void {
+    if (this.shouldShowTouch()) {
+      if (this.state === 'menu' || this.state === 'paused' || this.state === 'gameover') {
+        this.enterPlayingState(true);
+      }
+      return;
+    }
     if (typeof this.canvas.requestPointerLock !== 'function') {
       if (this.state === 'menu' || this.state === 'paused' || this.state === 'gameover') {
         this.enterPlayingState(this.shouldShowTouch());
@@ -637,6 +656,21 @@ export class Game {
         this.enterPlayingState(this.shouldShowTouch());
       }
     }
+  }
+
+  // Track the input actually used. A real touch latches touch mode;
+  // mouse events synthesized from a tap (or a click whose pointerType
+  // is empty) must never overwrite it. A genuine mouse can still take
+  // over later, once it is clearly not a tap echo.
+  private notePointerType(pt: string | undefined): void {
+    if (pt === 'touch') {
+      this.lastTouchAt = performance.now();
+      this.lastPointerType = 'touch';
+    } else if (pt === 'mouse' || pt === 'pen') {
+      if (performance.now() - this.lastTouchAt < 1500) return;
+      this.lastPointerType = 'mouse';
+    }
+    // Empty/unknown pointerType: keep whatever we knew.
   }
 
   private shouldShowTouch(): boolean {
@@ -853,8 +887,11 @@ export class Game {
       this.net.joinRoom(code, myName());
     });
     window.addEventListener('pointerdown', (e) => {
-      this.lastPointerType = e.pointerType || 'mouse';
+      this.notePointerType(e.pointerType);
     });
+    window.addEventListener('touchstart', () => {
+      this.notePointerType('touch');
+    }, { passive: true, capture: true });
   }
 
   private updateRemoteAvatar(dt: number): void {
@@ -1279,7 +1316,9 @@ export class Game {
       // Self-heal: a late network message or stray UI toggle must never
       // leave the start menu or missing touch buttons over a live race.
       if (!this.onlineOverlay && this.ui.isMenuVisible()) this.ui.hideMenu();
-      if (this.touchMode && !this.touchControls.isVisible()) {
+      if (!this.onlineOverlay && !this.touchControls.isVisible() &&
+          (this.touchMode || this.shouldShowTouch())) {
+        this.touchMode = true;
         this.touchControls.show();
       }
     }
