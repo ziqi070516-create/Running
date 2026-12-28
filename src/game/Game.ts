@@ -304,7 +304,7 @@ export class Game {
   }
 
   private get syncEvents(): boolean {
-    return this.level === 1 && this.net.connected;
+    return this.net.connected; // event sync on every level (step 2 rollout)
   }
 
   /**
@@ -335,10 +335,10 @@ export class Game {
       this.ui.showToast('🌉 能量桥已升起，冲过去！');
     } else {
       this.world.activateEventPlatforms(eventId);
-      if (eventId === 'l1-lift') {
+      if (eventId.endsWith('-lift')) {
         this.sound.eventLift();
         this.ui.showToast('🟠 台阶升起！上高手路线！');
-      } else if (eventId === 'l1-shortcut') {
+      } else if (eventId.endsWith('-shortcut')) {
         this.sound.eventShortcut();
         this.ui.showToast('🟣 捷径门已打开，冲过去！');
       }
@@ -351,11 +351,7 @@ export class Game {
 
   /** Hit feedback beam from the broken target toward its platform/door. */
   private fireEventBeam(from: THREE.Vector3, eventId: string): void {
-    const dest = eventId === 'l1-lift'
-      ? new THREE.Vector3(5.6, 3.4, -8)
-      : eventId === 'l1-shortcut'
-        ? new THREE.Vector3(-3.4, 6.2, -52.6)
-        : null;
+    const dest = this.world.eventAnchor(eventId);
     if (!dest) return;
     if (this.eventBeam) {
       this.scene.remove(this.eventBeam);
@@ -363,7 +359,7 @@ export class Game {
     }
     const geo = new THREE.BufferGeometry().setFromPoints([from, dest]);
     this.eventBeam = new THREE.Line(geo, new THREE.LineBasicMaterial({
-      color: eventId === 'l1-lift' ? 0xff6b2c : 0xa78bfa,
+      color: eventId.endsWith('-lift') ? 0xff6b2c : 0xa78bfa,
       transparent: true, opacity: 0.95,
     }));
     this.scene.add(this.eventBeam);
@@ -397,10 +393,12 @@ export class Game {
         if (time > 0) {
           best = `<span class="best">${'★'.repeat(rating)}${'☆'.repeat(Math.max(0, 3 - rating))} ${fmt(time)}</span>`;
         }
-        if (level === 1) {
-          const safe = Number(localStorage.getItem('parkour-route-best-1-safe') || 0);
-          const pro = Number(localStorage.getItem('parkour-route-best-1-pro') || 0);
-          best += `<span class="best route-best">稳妥 ${fmt(safe)} · 高手 ${fmt(pro)}</span>`;
+        {
+          const safe = Number(localStorage.getItem(`parkour-route-best-${level}-safe`) || 0);
+          const pro = Number(localStorage.getItem(`parkour-route-best-${level}-pro`) || 0);
+          if (safe > 0 || pro > 0) {
+            best += `<span class="best route-best">稳妥 ${fmt(safe)} · 高手 ${fmt(pro)}</span>`;
+          }
         }
       } catch { /* storage unavailable */ }
       el.innerHTML = `第 ${level} 关<br><small>${name}</small>${best}`;
@@ -1393,23 +1391,27 @@ export class Game {
       if (rating > prevRating) {
         localStorage.setItem(`parkour-rating-${this.level}`, String(rating));
       }
-      // Dual-route best (slice level, single player only; online races
+      // Dual-route best (every level, single player only; online races
       // record finish time only, per consensus).
-      if (this.level === 1 && this.finished && !this.net.connected) {
+      if (this.finished && !this.net.connected) {
         const route = this.routePro ? 'pro' : 'safe';
-        const routeBest = Number(localStorage.getItem(`parkour-route-best-1-${route}`) || 0);
+        const routeBest = Number(localStorage.getItem(
+          `parkour-route-best-${this.level}-${route}`) || 0);
         if (!routeBest || this.elapsed < routeBest) {
-          localStorage.setItem(`parkour-route-best-1-${route}`, String(this.elapsed));
+          localStorage.setItem(`parkour-route-best-${this.level}-${route}`,
+            String(this.elapsed));
         }
-        const routeScore = Number(localStorage.getItem(`parkour-route-score-1-${route}`) || 0);
+        const routeScore = Number(localStorage.getItem(
+          `parkour-route-score-${this.level}-${route}`) || 0);
         if (this.points > routeScore) {
-          localStorage.setItem(`parkour-route-score-1-${route}`, String(this.points));
+          localStorage.setItem(`parkour-route-score-${this.level}-${route}`,
+            String(this.points));
         }
       }
     } catch { /* storage unavailable */ }
     this.updateLevelButtons();
     const ratingText = (rating > 0 ? '★'.repeat(rating) + '☆'.repeat(3 - rating) : '未冲线') +
-      (this.level === 1 && this.finished ? ` · ${this.routePro ? '高手路线' : '稳妥路线'}` : '');
+      (this.finished ? ` · ${this.routePro ? '高手路线' : '稳妥路线'}` : '');
     this.ui.showMenu('gameover', this.elapsed, this.starsCollected, best,
       this.points, ratingText, bestPoints);
     const nextBtn = document.getElementById('btn-next-level');
@@ -1655,8 +1657,7 @@ export class Game {
           z: this.player.position.z, yaw: this.player.yaw,
           level: this.level, elapsed: this.elapsed,
           raceId: this.lastRaceId, countdown: Math.max(0, this.countdown),
-          events: this.level === 1
-            ? [...this.triggeredEvents, ...this.pendingEvents] : undefined,
+          events: [...this.triggeredEvents, ...this.pendingEvents],
         });
       }
     }
@@ -1838,8 +1839,8 @@ export class Game {
         if (cp.route === 'pro') {
           this.routePro = true;
           this.ui.showToast('🔥 高手路线！冲刺跳过高线平台');
-        } else if (this.level === 1 && i === 0) {
-          this.ui.showToast('🟠 打右侧橙靶走高手路线，或打白靶开桥走稳妥路线');
+        } else if (i === 0) {
+          this.ui.showToast('🟠 打橙色菱形靶走高手路线，🟣 紫靶开捷径门');
         } else {
           this.ui.showToast(`✅ 检查点 ${i + 1} 已激活`);
         }

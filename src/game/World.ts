@@ -106,8 +106,7 @@ export class World {
   private readonly blinking: BlinkPlatform[] = [];
   private readonly bridges: GateBridge[] = [];
   private readonly eventPlatforms: EventPlatform[] = [];
-  private shortcutDoor: THREE.Group | null = null;
-  private shortcutDoorOpen = 0; // 0 closed .. 1 open (animated)
+  private readonly shortcutDoors = new Map<string, { group: THREE.Group; open: number }>();
   private time = 0;
 
   /** Chapter of a level: 1-5 晨光城市, 6-10 蜜桃黄昏海岛, 11-15 薄荷森林工厂. */
@@ -638,7 +637,8 @@ export class World {
       ep.collider.setFromObject(ep.mesh);
       this.colliders.push(ep.collider);
     }
-    if (eventId === 'l1-shortcut') this.shortcutDoorOpen = Math.max(this.shortcutDoorOpen, 0.001);
+    const door = this.shortcutDoors.get(eventId);
+    if (door) door.open = Math.max(door.open, 0.001);
     return changed;
   }
 
@@ -646,9 +646,49 @@ export class World {
     return this.eventPlatforms.some((ep) => ep.eventId === eventId && ep.active);
   }
 
+  /** Centroid of an event's platforms (beam destination / indicator). */
+  public eventAnchor(eventId: string): THREE.Vector3 | null {
+    const eps = this.eventPlatforms.filter((ep) => ep.eventId === eventId);
+    if (!eps.length) return null;
+    const c = new THREE.Vector3();
+    for (const ep of eps) c.add(ep.mesh.position);
+    c.divideScalar(eps.length);
+    c.y += 1.2;
+    return c;
+  }
+
+  /**
+   * Dual-route divergence (step 2 rollout): ghost lift steps raised by
+   * the orange diamond target, then an elevated pro line (first line
+   * platform carries the pink pro checkpoint that tags the run).
+   * Points are [x, topY, z]; line platforms get 2 stars spread along.
+   */
+  private addLiftLine(eventId: string,
+                      steps: Array<[number, number, number]>,
+                      line: Array<[number, number, number]>,
+                      size = 3.0): void {
+    steps.forEach(([x, y, z], i) =>
+      this.addEventPlatform(x, y, z, 2.6, 2.6, eventId, i * 0.18));
+    line.forEach(([x, y, z], i) => {
+      this.addPlatform(x, y, z, size, size,
+        i % 2 ? this.matPlatform : this.matPlatformAlt);
+      if (i === 0) this.addCheckpoint(x, y, z, 0, 'pro');
+      if (i === 1 || i === line.length - 2) this.addStar(x, y + 1.6, z);
+    });
+  }
+
+  /** Purple-hexagon shortcut: glass door + straight event bridge. */
+  private addShortcut(eventId: string,
+                      bridge: [number, number, number, number, number],
+                      door: [number, number, number]): void {
+    const [bx, by, bz, bw, bd] = bridge;
+    this.addEventPlatform(bx, by, bz, bw, bd, eventId, 0);
+    this.addShortcutDoor(door[0], door[1], door[2], eventId);
+  }
+
   /** Glass shortcut door with orange frame, double chevron and a lock
    *  marker; slides open when the shortcut event fires. */
-  private addShortcutDoor(x: number, topY: number, z: number): void {
+  private addShortcutDoor(x: number, topY: number, z: number, eventId = 'l1-shortcut'): void {
     const group = new THREE.Group();
     const glass = new THREE.Mesh(
       new THREE.BoxGeometry(3.0, 3.4, 0.12),
@@ -691,7 +731,7 @@ export class World {
     group.position.set(x, topY, z);
     group.userData.baseY = topY;
     this.scene.add(group);
-    this.shortcutDoor = group;
+    this.shortcutDoors.set(eventId, { group, open: 0 });
   }
 
   /** Floating tutorial sign (canvas texture) for the slice level. */
@@ -1022,6 +1062,10 @@ export class World {
     this.addPlatform(0, 2.4, -9.5, 7, 6);
     this.addCheckpoint(0, 2.4, -8.5, 0);
     this.addPortal(0, 2.4, -11.5, new THREE.Vector3(6, 8.2, -30), 0);
+    // Divergence: orange lift -> pro line to the portal high island.
+    this.addLiftLine('l2-lift',
+      [[5.2, 3.4, -6.5], [6.2, 4.6, -10]],
+      [[6.4, 5.8, -14], [5.8, 6.6, -19], [5.2, 7.4, -24.5]]);
     this.addStar(-2.5, 4.2, -11);
     // High island reached by portal.
     this.addPlatform(6, 8.0, -31, 6, 6, this.matPlatformAlt);
@@ -1054,6 +1098,10 @@ export class World {
     this.addPlatform(0, 1.2, -4.5, 7, 6);
     this.addCheckpoint(0, 1.2, -3.5, 0);
     // Low-gravity moon hops: huge floaty jumps.
+    // Divergence: orange lift -> pro line above the low-gravity hops.
+    this.addLiftLine('l3-lift',
+      [[5.0, 2.1, -3], [5.8, 3.3, -6.5]],
+      [[6.0, 4.5, -10.5], [5.6, 5.1, -16], [5.0, 5.7, -21.5]]);
     this.addLowGravZone(0, 5, -16, 22, 16, 22);
     this.addPlatform(-3, 1.8, -10.5, 3.4, 3.4);
     this.addPlatform(3, 3.2, -16, 3.4, 3.4, this.matPlatformAlt);
@@ -1067,6 +1115,8 @@ export class World {
     this.addPlatform(-4, 6.0, -48.5, 5, 5);
     this.addCheckpoint(-4, 6.0, -48.5, 0);
     this.addBlinkPlatform(-1, 6.3, -52, 0, 4.4);
+    // Shortcut: purple target opens a straight bridge over the blinks.
+    this.addShortcut('l3-shortcut', [-1, 6.6, -56, 3.2, 13], [-2.5, 6.0, -50.5]);
     this.addBlinkPlatform(2, 6.5, -56, 0.35, 4.4);
     this.addStar(2, 8.2, -56);
     this.addBlinkPlatform(4, 6.8, -60, 0.7, 4.4);
@@ -1149,6 +1199,10 @@ export class World {
     this.addPlatform(0, 1.6, -11.5, 7, 6);
     this.addCheckpoint(0, 1.6, -10.5, 0);
     // Grapple chasm: press E aiming at the golden anchor.
+    // Divergence: orange lift -> pro line over the grapple chasm.
+    this.addLiftLine('l4-lift',
+      [[-5.2, 2.5, -10], [-6.0, 3.7, -13.5]],
+      [[-6.2, 4.9, -17.5], [-5.6, 5.3, -23], [-4.8, 5.7, -28.5]]);
     this.addGrappleAnchor(0, 9, -24);
     this.addStar(0, 6.5, -24);
     this.addPlatform(0, 3.2, -32, 6, 6, this.matPlatformAlt);
@@ -1156,6 +1210,8 @@ export class World {
     this.addGrappleAnchor(-5, 11, -41);
     this.addPlatform(-5, 5.0, -47, 5.5, 5.5);
     this.addBlinkPlatform(-1, 5.4, -52, 0, 4.4);
+    // Shortcut: purple target bridges straight over the blink chain.
+    this.addShortcut('l4-shortcut', [-1, 5.9, -54.5, 3.2, 13], [-3.5, 5.0, -49]);
     this.addBlinkPlatform(3, 5.8, -56.5, 0.35, 4.4);
     this.addStar(3, 7.6, -56.5);
     this.addPlatform(3, 6.2, -62, 6.5, 5.5);
@@ -1178,6 +1234,11 @@ export class World {
     this.addPlatform(0, 2.0, -6, 7, 6);
     this.addCheckpoint(0, 2.0, -5, 0);
     this.addBridge(0, 2.0, -13, 3.4, 8);
+    // Divergence: orange lift -> pro line above bridge/bounce/beam.
+    this.addLiftLine('l5-lift',
+      [[5.2, 2.9, -4.5], [6.0, 4.1, -8]],
+      [[6.2, 5.3, -12], [5.8, 5.7, -17.5], [5.2, 6.1, -23],
+       [4.4, 6.3, -28.5], [3.4, 6.2, -34]]);
     this.addPlatform(0, 2.4, -20, 6, 5, this.matPlatformAlt);
     this.addPad(0, 2.4, -21, 'bounce');
     this.addPlatform(3, 6.0, -27, 4.6, 4.6);
@@ -1186,6 +1247,8 @@ export class World {
     this.addPlatform(-3.5, 5.0, -38, 6.5, 5.5);
     this.addCheckpoint(-4, 5.0, -37, 0);
     this.addBlinkPlatform(0, 5.4, -43.5, 0, 4.4);
+    // Shortcut: purple target bridges over the blink pair.
+    this.addShortcut('l5-shortcut', [0.5, 5.9, -46, 3.2, 12], [-1.5, 5.0, -40.5]);
     this.addBlinkPlatform(3.5, 5.8, -48, 0.35, 4.4);
     this.addStar(3.5, 7.6, -48);
     this.addPlatform(3.5, 6.2, -54, 6.5, 5.5, this.matPlatformAlt);
@@ -1227,6 +1290,11 @@ export class World {
     this.addPlatform(0, 2.4, -28, 7, 6);
     this.addCheckpoint(0, 2.4, -27, 0);
     this.addLowGravZone(0, 6, -42, 24, 16, 26);
+    // Divergence: orange lift -> pro line above the low-gravity hops.
+    this.addSign(-3.4, 5.2, -29.5, ['🟠 橙靶 → 高手路线', '🟣 紫靶 → 捷径门']);
+    this.addLiftLine('l6-lift',
+      [[5.2, 3.3, -26.5], [6.0, 4.5, -30]],
+      [[6.2, 5.7, -34], [5.8, 6.3, -39.5], [5.2, 6.9, -45], [4.4, 7.3, -50]]);
     this.addPlatform(-3, 3.0, -35, 3.6, 3.6);
     this.addPlatform(3, 4.6, -41, 3.6, 3.6, this.matPlatformAlt);
     this.addStar(0, 7.0, -38);
@@ -1243,6 +1311,8 @@ export class World {
     this.addWindZone(0, 10.5, -91, 10, 6, 9, new THREE.Vector3(-7, 0, 0));
     this.addPlatform(-3, 8.8, -98.5, 6.5, 5.5);
     this.addBlinkPlatform(0.5, 9.2, -104, 0, 4.4);
+    // Shortcut: purple target bridges over the blink pair.
+    this.addShortcut('l6-shortcut', [0.5, 9.2, -106, 3.2, 14], [-1, 8.8, -99.5]);
     this.addBlinkPlatform(3.5, 9.6, -108.5, 0.35, 4.4);
     this.addStar(3.5, 11.4, -108.5);
     this.addPlatform(3, 9.4, -114.5, 6.5, 5.5, this.matPlatformAlt);
@@ -1271,6 +1341,10 @@ export class World {
     this.addPlatform(-4, 8.2, -34, 5.5, 5.5);
     this.addCheckpoint(-4, 8.2, -33, 0);
     this.addMovingPlatform(0, 8.6, -40, 'x', 4, 1.15);
+    // Divergence: orange lift -> pro line above mover/bridge section.
+    this.addLiftLine('l7-lift',
+      [[-7.6, 9.1, -32], [-8.2, 10.3, -35.5]],
+      [[-8.0, 11.5, -39.5], [-7.0, 11.9, -45], [-5.8, 12.3, -50.5], [-4.4, 12.5, -56]]);
     this.addPlatform(3, 9.0, -46.5, 6.5, 5.5);
     this.addBridge(1, 9.2, -53.5, 3.4, 8);
     this.addPlatform(-1, 9.6, -60.5, 6, 5, this.matPlatformAlt);
@@ -1287,6 +1361,8 @@ export class World {
     this.addPlatform(0, 10.8, -110, 7, 6, this.matPlatformAlt);
     this.addCheckpoint(0, 10.8, -109, 0);
     this.addGrappleAnchor(-5, 16, -118);
+    // Shortcut: purple target bridges past the grapple chasm.
+    this.addShortcut('l7-shortcut', [-2.5, 11.2, -118, 3.2, 13], [-1, 10.8, -112]);
     this.addPlatform(-5, 11.4, -125, 5.5, 5.5);
     this.addPad(-5, 11.4, -126, 'speed');
     this.addPlatform(0, 11.0, -133, 4.6, 4.6);
@@ -1310,6 +1386,11 @@ export class World {
     this.addPlatform(0, 3.2, -26, 7, 6);
     this.addCheckpoint(0, 3.2, -25, 0);
     this.addBridge(0, 3.2, -33, 3.4, 8);
+    // Divergence: orange lift -> pro line above bridge/bounce/grapple.
+    this.addLiftLine('l8-lift',
+      [[5.2, 4.1, -24.5], [6.0, 5.3, -28]],
+      [[6.2, 6.5, -32], [5.6, 7.1, -37.5], [4.8, 7.7, -43],
+       [3.8, 8.1, -48.5], [2.4, 8.4, -54], [0.6, 8.6, -58.5]]);
     this.addPlatform(0, 3.6, -40, 6, 5, this.matPlatformAlt);
     this.addPad(0, 3.6, -41, 'bounce');
     this.addPlatform(3.5, 7.2, -47, 4.6, 4.6);
@@ -1330,6 +1411,8 @@ export class World {
     this.addPortal(0, 13.2, -101, new THREE.Vector3(-4, 9.2, -114), 0);
     this.addPlatform(-4, 9.0, -115, 6, 6, this.matPlatformAlt);
     this.addMovingPlatform(0, 9.4, -121, 'x', 4, 1.3);
+    // Shortcut: purple target bridges past the moving platform.
+    this.addShortcut('l8-shortcut', [0, 9.6, -121, 3.2, 12], [-2.5, 9.0, -116.5]);
     this.addPlatform(3.5, 9.8, -127.5, 6.5, 5.5);
     this.addCheckpoint(2.5, 9.8, -126.5, 0);
     this.addBridge(1.5, 10.0, -134.5, 3.4, 8);
@@ -1425,6 +1508,11 @@ export class World {
     this.addPlatform(0, 2.4, -24.5, 7, 6, this.matPlatformAlt);
     this.addCheckpoint(0, 2.4, -23.5, 0);
     this.addBridge(0, 2.4, -31.5, 3.4, 8);
+    // Divergence: orange lift -> dry pro line above the ice slideway.
+    this.addLiftLine('l9-lift',
+      [[5.2, 3.3, -23], [6.0, 4.5, -26.5]],
+      [[6.2, 5.7, -30.5], [5.8, 6.1, -36], [5.2, 6.5, -41.5],
+       [4.4, 6.9, -47], [3.4, 7.1, -52.5], [2.2, 7.1, -58]]);
     this.addIcePlatform(0, 2.8, -40, 6, 9);
     this.addPad(0, 2.8, -43, 'bounce');
     this.addPlatform(3, 6.4, -49, 4.6, 4.6);
@@ -1438,6 +1526,8 @@ export class World {
     this.addPlatform(0, 7.8, -91, 7, 6, this.matPlatformAlt);
     this.addCheckpoint(0, 7.8, -90, 0);
     this.addIcePlatform(0, 7.6, -99, 4, 9);
+    // Shortcut: purple target bridges over the windy ice stretch.
+    this.addShortcut('l9-shortcut', [-1.5, 7.8, -99, 3.2, 13], [-1, 7.8, -93]);
     this.addWindZone(0, 9.5, -99, 10, 6, 10, new THREE.Vector3(5, 0, 0));
     this.addPlatform(-3, 7.4, -107.5, 6.5, 5.5);
     this.addPad(-3, 7.4, -108.5, 'speed');
@@ -1462,6 +1552,11 @@ export class World {
     this.addPlatform(0, 2.6, -31, 7, 6);
     this.addCheckpoint(0, 2.6, -30, 0);
     this.addBridge(0, 2.6, -38, 3.4, 8);
+    // Divergence: orange lift -> pro line above the conveyor line.
+    this.addLiftLine('l10-lift',
+      [[5.2, 3.5, -29.5], [6.0, 4.7, -33]],
+      [[6.2, 5.9, -37], [5.8, 6.3, -42.5], [5.2, 6.7, -48],
+       [4.4, 7.1, -53.5], [3.4, 7.5, -59], [2.2, 7.7, -64.5], [1.2, 7.7, -70]]);
     this.addConveyor(0, 3.0, -46, 5, 9, new THREE.Vector3(-9.600000000000001, 0, -11.200000000000001));
     this.addPlatform(-3.5, 3.6, -54, 6, 5.5);
     this.addPad(-3.5, 3.6, -55, 'bounce');
@@ -1477,6 +1572,8 @@ export class World {
     this.addPlatform(-2, 8.6, -99.5, 6.5, 5.5);
     this.addCheckpoint(-3, 8.6, -98.5, 0);
     this.addMovingPlatform(1, 9.0, -106, 'x', 3.5, 1.2);
+    // Shortcut: purple target bridges past mover + conveyor.
+    this.addShortcut('l10-shortcut', [-0.5, 9.0, -110, 3.2, 15], [-1.5, 8.6, -101.5]);
     this.addConveyor(0, 9.2, -113, 5, 8, new THREE.Vector3(0, 0, -14.4));
     this.addPlatform(0, 9.0, -120, 6, 5, this.matPlatformAlt);
     this.addPad(0, 9.0, -121, 'speed');
@@ -1500,6 +1597,12 @@ export class World {
     this.addPlatform(3.5, 11.6, -30, 5.5, 5.5);
     this.addCheckpoint(3.5, 11.6, -29, 0);
     this.addMovingPlatform(0, 13.5, -37, 'y', 2.6, 1.1);
+    // Divergence: orange lift -> narrow pro line above the elevators.
+    this.addSign(0.5, 14.2, -31.5, ['🟠 橙靶 → 高手路线', '🟣 紫靶 → 捷径门']);
+    this.addLiftLine('l11-lift',
+      [[8.2, 12.5, -28.5], [9.0, 13.7, -32]],
+      [[9.2, 14.9, -36], [8.4, 15.5, -41.5], [7.4, 16.1, -47],
+       [6.2, 16.5, -52.5], [4.8, 16.7, -57.5]], 2.6);
     this.addPlatform(0, 16.6, -44, 7, 6);
     this.addStar(0, 18.4, -40);
     this.addBridge(0, 16.6, -51, 3.4, 8);
@@ -1512,6 +1615,8 @@ export class World {
     this.addPlatform(-3.5, 13.2, -89.5, 6.5, 5.5, this.matPlatformAlt);
     this.addCheckpoint(-4.5, 13.2, -88.5, 0);
     this.addStar(-3.5, 15.0, -89.5);
+    // Shortcut: purple target bridges past elevator + portal.
+    this.addShortcut('l11-shortcut', [-1.5, 13.0, -104, 3.2, 22], [-2.5, 13.2, -91.5]);
     this.addMovingPlatform(0, 15.0, -96, 'y', 2.4, 1.2);
     this.addPlatform(0, 17.6, -103, 7, 6);
     this.addPortal(0, 17.6, -104.5, new THREE.Vector3(0, 12.3, -117), 0);
@@ -1536,6 +1641,11 @@ export class World {
     this.addPlatform(2, 12.0, -25, 6.5, 5.5, this.matPlatformAlt);
     this.addCheckpoint(1, 12.0, -24, 0);
     this.addBridge(0, 12.0, -32, 3.4, 8);
+    // Divergence: orange lift -> narrow pro line above bridge/updraft.
+    this.addLiftLine('l12-lift',
+      [[7.2, 12.9, -23.5], [8.0, 14.1, -27]],
+      [[8.2, 15.3, -31], [7.6, 15.9, -36.5], [6.8, 16.3, -42],
+       [5.8, 16.5, -47.5], [4.6, 16.5, -52.5]], 2.6);
     this.addPlatform(-2, 11.6, -39, 6, 5);
     this.addUpdraft(-4, 4, -46, 16);
     this.addPlatform(-1, 15.0, -54, 6.5, 5.5);
@@ -1544,6 +1654,8 @@ export class World {
     this.addPlatform(4, 14.2, -66.5, 6, 5.5, this.matPlatformAlt);
     this.addCheckpoint(3, 14.2, -65.5, 0);
     this.addUpdraft(6, 6, -73, 15);
+    // Shortcut: purple target bridges past updraft + grapple.
+    this.addShortcut('l12-shortcut', [-1, 15.2, -81, 3.2, 24], [2.5, 14.2, -68.5]);
     this.addPlatform(1, 16.0, -81, 6.5, 5.5);
     this.addGrappleAnchor(-4, 20, -88);
     this.addPlatform(-4, 15.4, -95, 5.5, 5.5);
@@ -1571,6 +1683,12 @@ export class World {
     this.addPlatform(-4, 7.0, -23, 7, 6, this.matPlatformAlt);
     this.addCheckpoint(-5, 7.0, -22, 0);
     this.addBlinkPlatform(0, 7.4, -29.5, 0, 4.4);
+    // Divergence: orange lift -> narrow pro line over the market roofs.
+    this.addLiftLine('l13-lift',
+      [[-9.2, 7.9, -21.5], [-10.0, 9.1, -25]],
+      [[-10.2, 10.3, -29], [-9.6, 10.9, -34.5], [-8.8, 11.5, -40],
+       [-7.8, 12.1, -45.5], [-6.6, 12.7, -51], [-5.2, 13.1, -56.5],
+       [-3.6, 13.3, -61.5]], 2.6);
     this.addBlinkPlatform(3.5, 7.8, -34, 0.35, 4.4);
     this.addConveyor(2, 8.2, -41, 5.5, 8, new THREE.Vector3(-9.600000000000001, 0, -9.600000000000001));
     this.addPlatform(-2, 8.6, -48.5, 6.5, 5.5);
@@ -1584,6 +1702,8 @@ export class World {
     this.addPlatform(3.5, 13.8, -92, 6, 5.5);
     this.addCheckpoint(2.5, 13.8, -91, 0);
     this.addGrappleAnchor(-2, 18, -99);
+    // Shortcut: purple target bridges past grapple + conveyor.
+    this.addShortcut('l13-shortcut', [1, 13.2, -106, 3.2, 20], [2, 13.8, -94]);
     this.addPlatform(-4, 13.0, -106, 5.5, 5.5, this.matPlatformAlt);
     this.addStar(-2, 15.5, -102);
     this.addConveyor(-1, 12.6, -113, 5, 8, new THREE.Vector3(8, 0, -11.200000000000001));
@@ -1613,6 +1733,11 @@ export class World {
     this.addPlatform(-3, 5.6, -38, 6.5, 5.5);
     this.addCheckpoint(-4, 5.6, -37, 0);
     this.addStar(0, 7.4, -34);
+    // Divergence: orange lift -> narrow pro line above blinks/updraft.
+    this.addLiftLine('l14-lift',
+      [[-8.2, 6.5, -36.5], [-9.0, 7.7, -40]],
+      [[-9.2, 8.9, -44], [-8.6, 9.5, -49.5], [-7.8, 10.1, -55],
+       [-6.8, 10.7, -60.5], [-5.6, 11.1, -65.5]], 2.6);
     this.addBlinkPlatform(0.5, 6.0, -44.5, 0, 4.4);
     this.addBlinkPlatform(3.5, 6.4, -49, 0.35, 4.4);
     this.addPlatform(3, 6.8, -55.5, 6.5, 5.5, this.matPlatformAlt);
@@ -1628,6 +1753,8 @@ export class World {
     this.addPlatform(3, 11.0, -112.5, 6.5, 5.5);
     this.addCheckpoint(2, 11.0, -111.5, 0);
     this.addIcePlatform(0, 10.6, -120, 5, 8);
+    // Shortcut: purple target bridges past ice + moving platform.
+    this.addShortcut('l14-shortcut', [1.5, 10.6, -123, 3.2, 16], [2, 11.0, -114.5]);
     this.addMovingPlatform(-3.5, 10.2, -127, 'x', 3.5, 1.25);
     this.addPlatform(0, 10.0, -133.5, 6, 5, this.matPlatformAlt);
     this.addStar(0, 11.8, -136.5);
@@ -1649,6 +1776,11 @@ export class World {
     this.addPlatform(0, 2.8, -27.5, 7, 6);
     this.addCheckpoint(0, 2.8, -26.5, 0);
     this.addBridge(0, 2.8, -34.5, 3.4, 8);
+    // Divergence: orange lift -> narrow pro line above bridge/updraft/blinks.
+    this.addLiftLine('l15-lift',
+      [[5.2, 3.7, -26], [6.0, 4.9, -29.5]],
+      [[6.2, 6.1, -33.5], [5.8, 6.9, -39], [5.2, 7.7, -44.5],
+       [4.4, 8.5, -50], [3.4, 9.3, -55.5], [2.2, 9.9, -61], [0.8, 10.3, -66.5]], 2.6);
     this.addPlatform(0, 3.2, -41.5, 6, 5, this.matPlatformAlt);
     this.addUpdraft(0, 1, -47, 14);
     this.addPlatform(0, 9.0, -55, 7, 6);
@@ -1672,6 +1804,8 @@ export class World {
     this.addBridge(0, 13.2, -133, 3.4, 8);
     this.addPlatform(0, 13.6, -140, 6, 5, this.matPlatformAlt);
     this.addGrappleAnchor(0, 19, -147);
+    // Shortcut: purple target bridges past the final grapple.
+    this.addShortcut('l15-shortcut', [0, 13.4, -149, 3.2, 12], [0, 13.6, -142]);
     this.addStar(0, 16.5, -147);
     this.addPlatform(0, 13.0, -158, 10, 9, this.matPlatformAlt);
     this.addFinishRing();
@@ -1792,10 +1926,10 @@ export class World {
       const i = this.colliders.indexOf(ep.collider);
       if (i >= 0) this.colliders.splice(i, 1);
     }
-    this.shortcutDoorOpen = 0;
-    if (this.shortcutDoor) {
-      this.shortcutDoor.position.y = this.shortcutDoor.userData.baseY as number;
-      this.shortcutDoor.traverse((o) => { o.visible = true; });
+    for (const door of this.shortcutDoors.values()) {
+      door.open = 0;
+      door.group.position.y = door.group.userData.baseY as number;
+      door.group.traverse((o) => { o.visible = true; });
     }
   }
 
@@ -1814,10 +1948,11 @@ export class World {
         ep.mesh.position.y = ep.topY - 0.3 - (1 - ease) * 2.2;
       }
     }
-    if (this.shortcutDoor && this.shortcutDoorOpen > 0 && this.shortcutDoorOpen < 1) {
-      this.shortcutDoorOpen = Math.min(1, this.shortcutDoorOpen + dt / 0.8);
-      const open = this.shortcutDoorOpen;
-      this.shortcutDoor.traverse((o) => {
+    for (const door of this.shortcutDoors.values()) {
+      if (door.open <= 0 || door.open >= 1) continue;
+      door.open = Math.min(1, door.open + dt / 0.8);
+      const open = door.open;
+      door.group.traverse((o) => {
         if (o.name === 'door-glass') o.position.y = 1.7 + open * 3.2;
         if (o.name === 'door-lock') o.visible = open < 0.4;
       });
