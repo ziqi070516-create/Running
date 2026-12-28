@@ -3,11 +3,16 @@ import Peer, { type DataConnection } from 'peerjs';
 
 export type NetMessage =
   | { type: 'hello'; name: string; character?: string }
-  | { type: 'state'; x: number; y: number; z: number; yaw: number; level: number; elapsed: number; raceId?: number; countdown?: number }
+  | { type: 'state'; x: number; y: number; z: number; yaw: number; level: number; elapsed: number; raceId?: number; countdown?: number; events?: string[] }
   | { type: 'start'; level: number; raceId?: number; msUntilStart?: number }
   | { type: 'finish'; time: number; msUntilEnd?: number }
   | { type: 'level'; level: number }
   | { type: 'push'; dx: number; dz: number; power: number }
+  // Target-event sync: guest sends as a request, host applies and
+  // rebroadcasts as the authoritative confirmation. Idempotent by
+  // eventId; the host's state.events snapshot reconciles late joiners
+  // and reconnects.
+  | { type: 'event'; raceId: number; eventId: string }
   | { type: 'bye' };
 
 export type NetStatus = 'idle' | 'waiting' | 'connecting' | 'connected' | 'error';

@@ -6,6 +6,18 @@ export interface Checkpoint {
   yaw: number;
   ring: THREE.Mesh;
   activated: boolean;
+  /** Route this checkpoint tags the run with (dual-route levels). */
+  route?: 'safe' | 'pro';
+}
+
+interface EventPlatform {
+  mesh: THREE.Mesh;
+  collider: THREE.Box3;
+  eventId: string;
+  topY: number;
+  active: boolean;
+  riseT: number; // 0 sunk/ghost .. 1 fully raised
+  delay: number;
 }
 
 export interface Star {
@@ -93,6 +105,9 @@ export class World {
   private ambientBase: Float32Array | null = null;
   private readonly blinking: BlinkPlatform[] = [];
   private readonly bridges: GateBridge[] = [];
+  private readonly eventPlatforms: EventPlatform[] = [];
+  private shortcutDoor: THREE.Group | null = null;
+  private shortcutDoorOpen = 0; // 0 closed .. 1 open (animated)
   private time = 0;
 
   /** Chapter of a level: 1-5 晨光城市, 6-10 蜜桃黄昏海岛, 11-15 薄荷森林工厂. */
@@ -572,11 +587,147 @@ export class World {
     this.colliders.push(bridge.collider);
   }
 
-  private addCheckpoint(x: number, topY: number, z: number, yaw: number): void {
+  /**
+   * Platform raised by an event target. Before activation it shows as a
+   * translucent ghost outline (no collider) so players see where it will
+   * appear; on activation it rises into place and solidifies.
+   */
+  private addEventPlatform(x: number, topY: number, z: number, w: number, d: number,
+                           eventId: string, delay = 0): void {
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(w, 0.6, d),
+      new THREE.MeshStandardMaterial({
+        color: 0xffe3c2, roughness: 0.4, metalness: 0.05,
+        emissive: 0xff8a3d, emissiveIntensity: 0.16,
+        transparent: true, opacity: 0.22, depthWrite: false,
+      }));
+    mesh.position.set(x, topY - 0.3, z);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    const rim = new THREE.Mesh(
+      new THREE.BoxGeometry(w + 0.06, 0.09, d + 0.06),
+      new THREE.MeshStandardMaterial({
+        color: 0xff6b2c, emissive: 0xff6b2c, emissiveIntensity: 0.5,
+        transparent: true, opacity: 0.55,
+      }));
+    rim.position.y = 0.26;
+    mesh.add(rim);
+    this.scene.add(mesh);
+    this.obstacles.push(mesh);
+    this.eventPlatforms.push({
+      mesh, collider: new THREE.Box3().setFromObject(mesh),
+      eventId, topY, active: false, riseT: 0, delay,
+    });
+  }
+
+  /** Activate every platform bound to an event. Idempotent; returns
+   *  true only on the first activation. */
+  public activateEventPlatforms(eventId: string): boolean {
+    let changed = false;
+    for (const ep of this.eventPlatforms) {
+      if (ep.eventId !== eventId || ep.active) continue;
+      ep.active = true;
+      changed = true;
+      const mat = ep.mesh.material as THREE.MeshStandardMaterial;
+      mat.opacity = 0.96;
+      mat.depthWrite = true;
+      const rim = ep.mesh.children[0] as THREE.Mesh;
+      (rim.material as THREE.MeshStandardMaterial).opacity = 1;
+      // Collider at the final raised position from the start: the rise
+      // animation is visual, landing math stays stable.
+      ep.collider.setFromObject(ep.mesh);
+      this.colliders.push(ep.collider);
+    }
+    if (eventId === 'l1-shortcut') this.shortcutDoorOpen = Math.max(this.shortcutDoorOpen, 0.001);
+    return changed;
+  }
+
+  public isEventActive(eventId: string): boolean {
+    return this.eventPlatforms.some((ep) => ep.eventId === eventId && ep.active);
+  }
+
+  /** Glass shortcut door with orange frame, double chevron and a lock
+   *  marker; slides open when the shortcut event fires. */
+  private addShortcutDoor(x: number, topY: number, z: number): void {
+    const group = new THREE.Group();
+    const glass = new THREE.Mesh(
+      new THREE.BoxGeometry(3.0, 3.4, 0.12),
+      new THREE.MeshStandardMaterial({
+        color: 0xe9d5ff, transparent: true, opacity: 0.38, roughness: 0.15,
+        emissive: 0x8b5cf6, emissiveIntensity: 0.25, depthWrite: false,
+      }));
+    glass.position.y = 1.7;
+    glass.name = 'door-glass';
+    group.add(glass);
+    const frameMat = new THREE.MeshStandardMaterial({
+      color: 0xff6b2c, emissive: 0xff6b2c, emissiveIntensity: 0.55, roughness: 0.4,
+    });
+    const mkBar = (w: number, h: number, px: number, py: number) => {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.18), frameMat);
+      bar.position.set(px, py, 0);
+      group.add(bar);
+    };
+    mkBar(3.3, 0.22, 0, 3.5); mkBar(0.22, 3.6, -1.6, 1.75); mkBar(0.22, 3.6, 1.6, 1.75);
+    // Double chevron pointing through the door.
+    for (const cy of [2.2, 1.55]) {
+      for (const s of [-1, 1]) {
+        const arm = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.16, 0.1), frameMat);
+        arm.position.set(s * 0.3, cy, 0.14);
+        arm.rotation.z = s * -0.7;
+        group.add(arm);
+      }
+    }
+    // Lock marker: purple shackle + body = "shoot the purple target first".
+    const lockMat = new THREE.MeshStandardMaterial({
+      color: 0x8b5cf6, emissive: 0x8b5cf6, emissiveIntensity: 0.6, roughness: 0.35,
+    });
+    const lockBody = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.5, 0.18), lockMat);
+    lockBody.position.set(0, 0.75, 0.16);
+    lockBody.name = 'door-lock';
+    const shackle = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.07, 8, 18, Math.PI), lockMat);
+    shackle.position.set(0, 1.0, 0.16);
+    shackle.name = 'door-lock';
+    group.add(lockBody, shackle);
+    group.position.set(x, topY, z);
+    group.userData.baseY = topY;
+    this.scene.add(group);
+    this.shortcutDoor = group;
+  }
+
+  /** Floating tutorial sign (canvas texture) for the slice level. */
+  private addSign(x: number, y: number, z: number, lines: string[]): void {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512; canvas.height = 256;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = 'rgba(255,250,244,0.92)';
+    ctx.beginPath();
+    ctx.roundRect(6, 6, 500, 244, 28);
+    ctx.fill();
+    ctx.strokeStyle = '#ff6b2c'; ctx.lineWidth = 6; ctx.stroke();
+    ctx.fillStyle = '#7c2d12';
+    ctx.textAlign = 'center';
+    lines.forEach((line, i) => {
+      ctx.font = i === 0 ? 'bold 44px sans-serif' : '36px sans-serif';
+      ctx.fillText(line, 256, 84 + i * 58);
+    });
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const sign = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.4, 1.7),
+      new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide }));
+    sign.position.set(x, y, z);
+    sign.name = 'tutorial-sign';
+    this.scene.add(sign);
+  }
+
+  private addCheckpoint(x: number, topY: number, z: number, yaw: number,
+                        route?: 'safe' | 'pro'): void {
     const ring = new THREE.Mesh(
       new THREE.TorusGeometry(1.5, 0.09, 10, 36),
       new THREE.MeshStandardMaterial({
-        color: 0xffffff, emissive: 0xffd9c2, emissiveIntensity: 0.45, roughness: 0.4,
+        color: route === 'pro' ? 0xff5c8a : 0xffffff,
+        emissive: route === 'pro' ? 0xff5c8a : 0xffd9c2,
+        emissiveIntensity: 0.45, roughness: 0.4,
       }));
     ring.position.set(x, topY + 1.6, z);
     this.scene.add(ring);
@@ -592,7 +743,7 @@ export class World {
     this.scene.add(glow);
     this.pulsingGlows.push({ sprite: glow, base: 3.0, phase: x + z });
     this.checkpoints.push({
-      position: new THREE.Vector3(x, topY + 0.1, z), yaw, ring, activated: false,
+      position: new THREE.Vector3(x, topY + 0.1, z), yaw, ring, activated: false, route,
     });
   }
 
@@ -1535,7 +1686,33 @@ export class World {
 
     this.addPlatform(0, 1.8, -3.5, 8, 7);
     this.addCheckpoint(0, 1.8, -2.5, 0);
+    // Pro-route checkpoint (index 1, before the island checkpoint) tags
+    // the run as 高手路线 for dual-route records.
+    this.addCheckpoint(5.8, 5.0, -13, 0, 'pro');
     this.addStar(-3, 3.2, -5.5);
+    // --- Vertical slice: dual route + event targets (step 2) ---
+    // Divergence sign on the checkpoint island.
+    this.addSign(-3.4, 4.4, -6.8, ['🟠 橙靶 → 高手路线', '白靶开桥 → 稳妥路线']);
+    // Lift steps (ghost until the orange diamond target is shot):
+    // island edge x=4/topY1.8 up to the elevated pro line.
+    this.addEventPlatform(5.2, 2.7, -6, 2.6, 2.6, 'l1-lift', 0);
+    this.addEventPlatform(6.1, 3.9, -9.6, 2.6, 2.6, 'l1-lift', 0.18);
+    // Elevated pro line: narrow sprint jumps above the safe route,
+    // dropping back onto the second checkpoint island. Falling lands
+    // on the safe route below.
+    this.addPlatform(5.8, 5.0, -13, 3.4, 3.4, this.matPlatformAlt);
+    this.addPlatform(4.6, 5.3, -19.5, 3, 3);
+    this.addStar(4.6, 6.9, -19.5);
+    this.addPlatform(2.6, 5.6, -26, 3, 3, this.matPlatformAlt);
+    this.addPlatform(0.2, 5.8, -32.5, 3, 3);
+    this.addStar(0.2, 7.4, -32.5);
+    this.addPlatform(-2.2, 5.5, -39, 3, 3, this.matPlatformAlt);
+    this.addPlatform(-3, 5.2, -45, 3, 3);
+    // Shortcut: purple hexagon target over the bounce section opens a
+    // straight glass-door bridge from the island to the speed-pad
+    // platform, skipping the bounce/high-platform detour.
+    this.addEventPlatform(-3.4, 5.0, -59.5, 3.2, 14, 'l1-shortcut', 0);
+    this.addShortcutDoor(-3.4, 4.4, -52.6);
     this.addBridge(0, 1.8, -10.5, 3.4, 7);
     this.addPlatform(0, 2.0, -16.5, 6, 5, this.matPlatformAlt);
 
@@ -1603,10 +1780,48 @@ export class World {
         if (i >= 0) this.colliders.splice(i, 1);
       }
     }
+    for (const ep of this.eventPlatforms) {
+      ep.active = false;
+      ep.riseT = 0;
+      ep.mesh.position.y = ep.topY - 0.3;
+      const mat = ep.mesh.material as THREE.MeshStandardMaterial;
+      mat.opacity = 0.22;
+      mat.depthWrite = false;
+      const rim = ep.mesh.children[0] as THREE.Mesh;
+      (rim.material as THREE.MeshStandardMaterial).opacity = 0.55;
+      const i = this.colliders.indexOf(ep.collider);
+      if (i >= 0) this.colliders.splice(i, 1);
+    }
+    this.shortcutDoorOpen = 0;
+    if (this.shortcutDoor) {
+      this.shortcutDoor.position.y = this.shortcutDoor.userData.baseY as number;
+      this.shortcutDoor.traverse((o) => { o.visible = true; });
+    }
   }
 
   public update(dt: number, playerPos: THREE.Vector3, playerGrounded: boolean): THREE.Vector3 {
     this.time += dt;
+    // Event platforms rise from 2.2m below their ghost outline.
+    for (const ep of this.eventPlatforms) {
+      if (!ep.active) {
+        ep.mesh.position.y = ep.topY - 0.3 + Math.sin(this.time * 2 + ep.topY) * 0.05;
+        continue;
+      }
+      if (ep.riseT < 1) {
+        ep.riseT = Math.min(1, ep.riseT + dt / (0.7 + ep.delay));
+        const t = Math.max(0, (ep.riseT * (0.7 + ep.delay) - ep.delay) / 0.7);
+        const ease = 1 - Math.pow(1 - Math.min(1, t), 3);
+        ep.mesh.position.y = ep.topY - 0.3 - (1 - ease) * 2.2;
+      }
+    }
+    if (this.shortcutDoor && this.shortcutDoorOpen > 0 && this.shortcutDoorOpen < 1) {
+      this.shortcutDoorOpen = Math.min(1, this.shortcutDoorOpen + dt / 0.8);
+      const open = this.shortcutDoorOpen;
+      this.shortcutDoor.traverse((o) => {
+        if (o.name === 'door-glass') o.position.y = 1.7 + open * 3.2;
+        if (o.name === 'door-lock') o.visible = open < 0.4;
+      });
+    }
     const carry = new THREE.Vector3();
     for (const mp of this.moving) {
       mp.prevPos.copy(mp.mesh.position);

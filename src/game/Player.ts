@@ -175,6 +175,10 @@ export class Player {
     this.boostTimer = Math.max(this.boostTimer, duration);
   }
 
+  public get boostRemaining(): number {
+    return this.boostTimer;
+  }
+
   public reset(): void {
     this.position.set(0, 0, 19);
     this.velocity.set(0, 0, 0);

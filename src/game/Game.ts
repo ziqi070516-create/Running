@@ -91,6 +91,12 @@ export class Game {
   private fpsTime = 0;
   private autoTierIndex = -1; // 0 high, 1 medium, 2 low (auto mode)
   private onlineOverlay = false; // online pause overlay: timers keep running
+  // Step 2 vertical slice: target-event system + dual-route records.
+  private readonly triggeredEvents = new Set<string>();
+  private readonly pendingEvents = new Set<string>(); // guest: awaiting host confirm
+  private routePro = false;
+  private eventBeam: THREE.Line | null = null;
+  private eventBeamT = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -172,6 +178,7 @@ export class Game {
     });
 
     this.loadSettings();
+    this.migrateSave();
     this.resetGame();
     this.syncUI();
     this.ui.showMenu('start');
@@ -277,6 +284,92 @@ export class Game {
     this.syncUI();
   }
 
+  /** Save v2: dual-route bests. Old overall bests migrate into the
+   *  safe route so no record is lost; old keys keep being written. */
+  private migrateSave(): void {
+    try {
+      if (localStorage.getItem('parkour-save-version') === '2') return;
+      for (let level = 1; level <= 15; level++) {
+        const time = Number(localStorage.getItem(`parkour-best-time-${level}`) || 0);
+        const score = Number(localStorage.getItem(`parkour-best-score-${level}`) || 0);
+        if (time > 0 && !localStorage.getItem(`parkour-route-best-${level}-safe`)) {
+          localStorage.setItem(`parkour-route-best-${level}-safe`, String(time));
+        }
+        if (score > 0 && !localStorage.getItem(`parkour-route-score-${level}-safe`)) {
+          localStorage.setItem(`parkour-route-score-${level}-safe`, String(score));
+        }
+      }
+      localStorage.setItem('parkour-save-version', '2');
+    } catch { /* storage unavailable */ }
+  }
+
+  private get syncEvents(): boolean {
+    return this.level === 1 && this.net.connected;
+  }
+
+  /**
+   * Unified target-event application. Idempotent by eventId.
+   * Online: host is authoritative. A guest's local hit breaks the
+   * target immediately (pre-feedback) but the platform/door only
+   * activates on the host's broadcast or state snapshot, so there is
+   * no rollback. The guest resends its pending set in every state
+   * packet until the host snapshot confirms it.
+   */
+  private applyEvent(eventId: string, source: 'local' | 'remote',
+                     fromPos?: THREE.Vector3): void {
+    if (this.triggeredEvents.has(eventId)) return;
+    const guestLocal = source === 'local' && this.syncEvents && !this.net.isHost;
+    if (guestLocal) {
+      this.pendingEvents.add(eventId);
+      this.net.send({ type: 'event', raceId: this.lastRaceId, eventId });
+      this.ui.showToast('⏳ 已命中，等待房主确认…');
+      return;
+    }
+    this.triggeredEvents.add(eventId);
+    this.pendingEvents.delete(eventId);
+    this.targets.hideEventTargets(eventId);
+    if (eventId.startsWith('gate-')) {
+      this.world.activateBridge(Number(eventId.slice(5)));
+      this.targets.hideGateTargets(Number(eventId.slice(5)));
+      this.sound.bridge();
+      this.ui.showToast('🌉 能量桥已升起，冲过去！');
+    } else {
+      this.world.activateEventPlatforms(eventId);
+      if (eventId === 'l1-lift') {
+        this.sound.eventLift();
+        this.ui.showToast('🟠 台阶升起！上高手路线！');
+      } else if (eventId === 'l1-shortcut') {
+        this.sound.eventShortcut();
+        this.ui.showToast('🟣 捷径门已打开，冲过去！');
+      }
+    }
+    if (fromPos) this.fireEventBeam(fromPos, eventId);
+    if (this.syncEvents && (source === 'local' || this.net.isHost)) {
+      this.net.send({ type: 'event', raceId: this.lastRaceId, eventId });
+    }
+  }
+
+  /** Hit feedback beam from the broken target toward its platform/door. */
+  private fireEventBeam(from: THREE.Vector3, eventId: string): void {
+    const dest = eventId === 'l1-lift'
+      ? new THREE.Vector3(5.6, 3.4, -8)
+      : eventId === 'l1-shortcut'
+        ? new THREE.Vector3(-3.4, 6.2, -52.6)
+        : null;
+    if (!dest) return;
+    if (this.eventBeam) {
+      this.scene.remove(this.eventBeam);
+      this.eventBeam.geometry.dispose();
+    }
+    const geo = new THREE.BufferGeometry().setFromPoints([from, dest]);
+    this.eventBeam = new THREE.Line(geo, new THREE.LineBasicMaterial({
+      color: eventId === 'l1-lift' ? 0xff6b2c : 0xa78bfa,
+      transparent: true, opacity: 0.95,
+    }));
+    this.scene.add(this.eventBeam);
+    this.eventBeamT = 0.7;
+  }
+
   private startReloadWithSound(): void {
     if (this.weapon.startReload()) {
       this.sound.reloadStart();
@@ -297,12 +390,17 @@ export class Game {
       const name = el.dataset.name || '';
       let best = '';
       try {
+        const fmt = (t: number) => t > 0
+          ? `${Math.floor(t / 60)}:${(t - Math.floor(t / 60) * 60).toFixed(1).padStart(4, '0')}` : '--';
         const time = Number(localStorage.getItem(`parkour-best-time-${level}`) || 0);
         const rating = Number(localStorage.getItem(`parkour-rating-${level}`) || 0);
         if (time > 0) {
-          const m = Math.floor(time / 60);
-          const sec = (time - m * 60).toFixed(1).padStart(4, '0');
-          best = `<span class="best">${'★'.repeat(rating)}${'☆'.repeat(Math.max(0, 3 - rating))} ${m}:${sec}</span>`;
+          best = `<span class="best">${'★'.repeat(rating)}${'☆'.repeat(Math.max(0, 3 - rating))} ${fmt(time)}</span>`;
+        }
+        if (level === 1) {
+          const safe = Number(localStorage.getItem('parkour-route-best-1-safe') || 0);
+          const pro = Number(localStorage.getItem('parkour-route-best-1-pro') || 0);
+          best += `<span class="best route-best">稳妥 ${fmt(safe)} · 高手 ${fmt(pro)}</span>`;
         }
       } catch { /* storage unavailable */ }
       el.innerHTML = `第 ${level} 关<br><small>${name}</small>${best}`;
@@ -908,6 +1006,18 @@ export class Game {
           this.enterRace(msg.level, msg.raceId,
             Math.max(0, msg.countdown ?? 0));
         }
+        // Event snapshot reconcile (host authoritative set for the
+        // guest; guest pending set as requests for the host). Runs
+        // after any self-heal reset so late joiners/reconnects land
+        // on the same platform/door state.
+        if (msg.events && msg.level === this.level &&
+            msg.raceId === this.lastRaceId && this.state !== 'menu') {
+          for (const eventId of msg.events) this.applyEvent(eventId, 'remote');
+        }
+      } else if (msg.type === 'event') {
+        if (msg.raceId === this.lastRaceId && this.state !== 'menu') {
+          this.applyEvent(msg.eventId, 'remote');
+        }
       } else if (msg.type === 'level') {
         // Ignore level changes mid-race, including under the pause overlay.
         if (!this.net.isHost && msg.level !== this.level &&
@@ -1168,6 +1278,9 @@ export class Game {
     this.finishCountdown = 0;
     this.lastFinishShown = -1;
     this.raceEnded = false;
+    this.triggeredEvents.clear();
+    this.pendingEvents.clear();
+    this.routePro = false;
     this.setAiming(false);
     this.world.reset();
     this.targets.reset();
@@ -1260,7 +1373,7 @@ export class Game {
     const totalStars = Math.max(1, this.world.stars.length);
     const starRatio = this.starsCollected / totalStars;
     let rating = 1;
-    if (this.finished && starRatio >= 0.99 && this.falls <= 1) rating = 3;
+    if (this.finished && starRatio >= 0.8 && this.falls <= 1) rating = 3;
     else if (this.finished && starRatio >= 0.5) rating = 2;
     else if (!this.finished) rating = 0;
     let best = 0;
@@ -1280,10 +1393,25 @@ export class Game {
       if (rating > prevRating) {
         localStorage.setItem(`parkour-rating-${this.level}`, String(rating));
       }
+      // Dual-route best (slice level, single player only; online races
+      // record finish time only, per consensus).
+      if (this.level === 1 && this.finished && !this.net.connected) {
+        const route = this.routePro ? 'pro' : 'safe';
+        const routeBest = Number(localStorage.getItem(`parkour-route-best-1-${route}`) || 0);
+        if (!routeBest || this.elapsed < routeBest) {
+          localStorage.setItem(`parkour-route-best-1-${route}`, String(this.elapsed));
+        }
+        const routeScore = Number(localStorage.getItem(`parkour-route-score-1-${route}`) || 0);
+        if (this.points > routeScore) {
+          localStorage.setItem(`parkour-route-score-1-${route}`, String(this.points));
+        }
+      }
     } catch { /* storage unavailable */ }
     this.updateLevelButtons();
+    const ratingText = (rating > 0 ? '★'.repeat(rating) + '☆'.repeat(3 - rating) : '未冲线') +
+      (this.level === 1 && this.finished ? ` · ${this.routePro ? '高手路线' : '稳妥路线'}` : '');
     this.ui.showMenu('gameover', this.elapsed, this.starsCollected, best,
-      this.points, rating > 0 ? '★'.repeat(rating) + '☆'.repeat(3 - rating) : '未冲线', bestPoints);
+      this.points, ratingText, bestPoints);
     const nextBtn = document.getElementById('btn-next-level');
     if (nextBtn) {
       nextBtn.classList.toggle('hidden', this.level >= 15);
@@ -1324,13 +1452,22 @@ export class Game {
           this.effects.burst(outcome.position, detail.weak ? 0xffffff : 0xf43f5e, 26, 5.2, true, 8);
           this.effects.burst(outcome.position, 0xfacc15, 14, 3.6, false, 5);
         }
-        this.addScore(detail.weak ? 250 : 100, detail.weak ? '🎯 弱点暴击' : '靶子击爆', detail.weak);
-        if (outcome.remainingInGate > 0) {
+        this.addScore(detail.weak ? 250 : outcome.kind === 'gate' ? 100 : 150,
+          detail.weak ? '🎯 弱点暴击'
+            : outcome.kind === 'lift' ? '🟠 升平台靶'
+            : outcome.kind === 'shortcut' ? '🟣 捷径靶' : '靶子击爆', detail.weak);
+        // 连中三靶短暂加速 (every 3rd consecutive hit).
+        if (this.combo % 3 === 0) {
+          this.player.boost(2.2);
+          this.sound.comboBoost();
+          this.ui.showToast(`🔥 连中 x${this.combo}，加速！`);
+        }
+        if (outcome.kind !== 'gate') {
+          this.applyEvent(outcome.eventId, 'local', outcome.position ?? undefined);
+        } else if (outcome.remainingInGate > 0) {
           this.ui.showToast(`靶子击爆！还剩 ${outcome.remainingInGate} 个升起能量桥`);
         } else {
-          this.world.activateBridge(outcome.gateId);
-          this.sound.bridge();
-          this.ui.showToast('🌉 能量桥已升起，冲过去！');
+          this.applyEvent(`gate-${outcome.gateId}`, 'local', outcome.position ?? undefined);
         }
       }
     }
@@ -1378,6 +1515,16 @@ export class Game {
     const dt = Math.min(0.25, (now - this.lastTime) / 1000);
     this.lastTime = now;
 
+    if (this.eventBeam && this.eventBeamT > 0) {
+      this.eventBeamT -= dt;
+      (this.eventBeam.material as THREE.LineBasicMaterial).opacity =
+        Math.max(0, this.eventBeamT / 0.7) * 0.95;
+      if (this.eventBeamT <= 0) {
+        this.scene.remove(this.eventBeam);
+        this.eventBeam.geometry.dispose();
+        this.eventBeam = null;
+      }
+    }
     // World animates even in the menu so the course looks alive behind it.
     const carry = this.world.update(dt, this.player.position, this.player.isGrounded);
     this.targets.update(dt);
@@ -1491,6 +1638,7 @@ export class Game {
       if (this.weapon.update(dt, isMoving && this.player.isGrounded)) {
         this.sound.reloadDone();
       }
+      this.ui.updateBoost(this.player.boostRemaining / 2.2);
       this.ui.setCrosshairSpread(
         this.weapon.visualSpread + (isMoving && !this.player.isGrounded ? 0.25 : 0),
         this.findGrappleAnchor() !== null);
@@ -1507,6 +1655,8 @@ export class Game {
           z: this.player.position.z, yaw: this.player.yaw,
           level: this.level, elapsed: this.elapsed,
           raceId: this.lastRaceId, countdown: Math.max(0, this.countdown),
+          events: this.level === 1
+            ? [...this.triggeredEvents, ...this.pendingEvents] : undefined,
         });
       }
     }
@@ -1559,7 +1709,9 @@ export class Game {
     const cy = (-Math.max(-0.86, Math.min(0.86, ny)) * 0.5 + 0.5) * window.innerHeight;
     const angle = Math.atan2(cx - window.innerWidth / 2, -(cy - window.innerHeight / 2)) * 180 / Math.PI;
     if (dist > 4) {
-      this.ui.showIndicator(cx, cy, onScreen ? 0 : angle, dist, onScreen ? '◆' : '▲');
+      const color = nearest?.kind === 'lift' ? '#ff6b2c'
+        : nearest?.kind === 'shortcut' ? '#a78bfa' : '';
+      this.ui.showIndicator(cx, cy, onScreen ? 0 : angle, dist, onScreen ? '◆' : '▲', color);
     } else {
       this.ui.hideIndicator();
     }
@@ -1683,7 +1835,14 @@ export class Game {
         this.sound.checkpoint();
         this.effects.burst(cp.position.clone().add(new THREE.Vector3(0, 1.6, 0)), 0x4ade80, 20, 3.4, false, 2);
         this.addScore(25, '✅ 检查点');
-        this.ui.showToast(`✅ 检查点 ${i + 1} 已激活`);
+        if (cp.route === 'pro') {
+          this.routePro = true;
+          this.ui.showToast('🔥 高手路线！冲刺跳过高线平台');
+        } else if (this.level === 1 && i === 0) {
+          this.ui.showToast('🟠 打右侧橙靶走高手路线，或打白靶开桥走稳妥路线');
+        } else {
+          this.ui.showToast(`✅ 检查点 ${i + 1} 已激活`);
+        }
       }
     });
 

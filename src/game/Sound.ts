@@ -144,5 +144,8 @@ export class Sound {
     [784, 988, 1175, 1568].forEach((f, i) => this.tone(f, f, 0.22, 'triangle', 0.32, i * 0.11));
   }
   public bridge(): void { this.tone(196, 392, 0.45, 'triangle', 0.4); this.noise(0.4, 0.2, 700); }
+  public eventLift(): void { this.tone(330, 880, 0.5, 'sine', 0.35); this.tone(660, 1320, 0.4, 'triangle', 0.2, 0.08); }
+  public eventShortcut(): void { this.tone(520, 1040, 0.28, 'square', 0.18); this.noise(0.3, 0.16, 2400, 0.05); }
+  public comboBoost(): void { this.tone(740, 1480, 0.32, 'sawtooth', 0.16); this.noise(0.25, 0.12, 3200); }
   public push(): void { this.noise(0.18, 0.4, 800); this.tone(180, 70, 0.18, 'triangle', 0.4); }
 }

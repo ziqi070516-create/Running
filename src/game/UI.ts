@@ -61,7 +61,17 @@ export class UI {
 
   public updateScore(points: number, combo: number, multiplier: number): void {
     this.pointsValue.textContent = String(points);
-    this.comboValue.textContent = combo >= 2 ? `连击 x${multiplier.toFixed(1)}` : '';
+    this.comboValue.textContent = combo >= 1
+      ? `连中 x${combo}${combo >= 2 ? ` · 得分 x${multiplier.toFixed(1)}` : ''}` : '';
+  }
+
+  /** Combo-boost remaining fraction 0..1 (0 hides the bar). */
+  public updateBoost(frac: number): void {
+    const bar = document.getElementById('boost-bar');
+    const fill = document.getElementById('boost-bar-fill');
+    if (!bar || !fill) return;
+    bar.classList.toggle('show', frac > 0);
+    fill.style.width = `${Math.round(Math.max(0, Math.min(1, frac)) * 100)}%`;
   }
 
   public scorePopup(text: string, weak = false): void {
@@ -83,9 +93,11 @@ export class UI {
   }
 
   /** x/y are CSS pixels; angleDeg rotates the arrow (0 = up). */
-  public showIndicator(x: number, y: number, angleDeg: number, dist: number, label: string): void {
+  public showIndicator(x: number, y: number, angleDeg: number, dist: number, label: string,
+                       color = ''): void {
     this.indicator.style.left = `${x}px`;
     this.indicator.style.top = `${y}px`;
+    this.indicator.style.color = color;
     this.indicatorArrow.style.transform = `rotate(${angleDeg}deg)`;
     this.indicatorArrow.textContent = label;
     this.indicatorDist.textContent = `${Math.round(dist)}m`;

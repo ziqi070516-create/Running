@@ -601,3 +601,16 @@ kbd {
   #joystick-zone { bottom: max(90px, env(safe-area-inset-bottom)); }
   #touch-actions { bottom: max(90px, env(safe-area-inset-bottom)); }
 }
+
+/* Combo-boost countdown bar (step 2: 连中三靶加速状态) */
+#boost-bar {
+  height: 5px; border-radius: 3px; margin-top: 4px;
+  background: rgba(255, 107, 44, 0.18); overflow: hidden;
+  opacity: 0; transition: opacity 0.2s;
+}
+#boost-bar.show { opacity: 1; }
+#boost-bar-fill {
+  height: 100%; width: 100%; border-radius: 3px;
+  background: linear-gradient(90deg, #ff6b2c, #ff5c8a);
+}
+.level-btn .route-best { color: #c2410c; font-size: 9.5px; }

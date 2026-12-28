@@ -1,18 +1,26 @@
 import * as THREE from 'three';
 import { makeGlowSprite } from './Effects';
 
+export type TargetKind = 'gate' | 'lift' | 'shortcut';
+
 interface GateTarget {
   mesh: THREE.Mesh;
   gateId: number;
+  kind: TargetKind;
+  eventId: string;
   basePos: THREE.Vector3;
   bobPhase: number;
   alive: boolean;
+  /** Scene-level dressing tied to this target (light pillar, drift track). */
+  extras: THREE.Object3D[];
 }
 
 export interface HitOutcome {
   hit: boolean;
   destroyed: boolean;
   gateId: number;
+  kind: TargetKind;
+  eventId: string;
   remainingInGate: number;
   position: THREE.Vector3 | null;
 }
@@ -115,44 +123,124 @@ export class TargetManager {
       this.addTarget(-3, 9.4, -76.5, 1);
       this.addTarget(1, 8.2, -74, 1);
       this.addTarget(-3, 7.2, -72.5, 1);
+      // Vertical slice (step 2): event targets decide the route.
+      // Orange lift target beside the first checkpoint island: shoot it
+      // and steps rise to the elevated pro line. Pink shortcut target
+      // drifts over the bounce section: shoot it from the second
+      // checkpoint island to open a straight shortcut bridge.
+      this.addTarget(6.9, 4.4, -6, -1, 'lift', 'l1-lift');
+      this.addTarget(-3.4, 7.8, -58, -1, 'shortcut', 'l1-shortcut');
     }
   }
 
-  private addTarget(x: number, y: number, z: number, gateId: number): void {
-    const mesh = new THREE.Mesh(
-      new THREE.BoxGeometry(1.05, 1.05, 1.05),
-      new THREE.MeshStandardMaterial({
-        // B2 sheet: white body so the orange band + pink core carry the read.
-        color: 0xffffff, roughness: 0.35, metalness: 0.05,
-        emissive: 0xfff1e6, emissiveIntensity: 0.35,
-      }));
-    const band = new THREE.Mesh(
-      new THREE.BoxGeometry(1.09, 0.26, 1.09),
-      new THREE.MeshStandardMaterial({
-        color: 0xff6b2c, emissive: 0xff6b2c, emissiveIntensity: 0.4, roughness: 0.4,
-      }));
-    mesh.add(band);
+  private addTarget(x: number, y: number, z: number, gateId: number,
+                    kind: TargetKind = 'gate', eventId = ''): void {
+    // Shape + icon + motion triple-coding (kiki's visual spec) so event
+    // targets read even for color-blind players:
+    // gate = white box, orange band, pink core, spins;
+    // lift = orange diamond, white up-arrow, light pillar to the ghost
+    //        steps below, gentle sway;
+    // shortcut = purple hexagon, white door icon, visible drift track.
+    const bodyColor = kind === 'lift' ? 0xff6b2c : kind === 'shortcut' ? 0x8b5cf6 : 0xffffff;
+    const size = kind === 'gate' ? 1.05 : 1.25;
+    const geo = kind === 'lift'
+      ? new THREE.OctahedronGeometry(0.78, 0)
+      : kind === 'shortcut'
+        ? new THREE.CylinderGeometry(0.78, 0.78, 0.36, 6)
+        : new THREE.BoxGeometry(size, size, size);
+    const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+      color: bodyColor, roughness: 0.35, metalness: 0.05,
+      emissive: bodyColor, emissiveIntensity: kind === 'gate' ? 0.12 : 0.42,
+      flatShading: kind !== 'gate',
+    }));
+    if (kind === 'lift') mesh.scale.y = 1.45;
+    if (kind === 'shortcut') mesh.rotation.x = Math.PI / 2;
+    if (kind === 'gate') {
+      const band = new THREE.Mesh(
+        new THREE.BoxGeometry(size + 0.04, 0.26, size + 0.04),
+        new THREE.MeshStandardMaterial({
+          color: 0xff6b2c, emissive: 0xff6b2c, emissiveIntensity: 0.4, roughness: 0.4,
+        }));
+      mesh.add(band);
+    }
+    const white = new THREE.MeshStandardMaterial({
+      color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 0.55, roughness: 0.4,
+    });
+    if (kind === 'lift') {
+      // White up-arrow on the front face.
+      const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.55, 0.1), white);
+      shaft.position.set(0, -0.18, 0.52);
+      const head = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.45, 4), white);
+      head.position.set(0, 0.32, 0.52);
+      head.rotation.y = Math.PI / 4;
+      mesh.add(shaft, head);
+    } else if (kind === 'shortcut') {
+      // White door icon: frame + knob, on the hexagon face (local +y
+      // after the mesh rotation becomes world +z).
+      const frame = new THREE.Group();
+      const mkBar = (w: number, h: number, px: number, py: number) => {
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.08), white);
+        bar.position.set(px, py, 0);
+        frame.add(bar);
+      };
+      mkBar(0.62, 0.1, 0, 0.42); mkBar(0.62, 0.1, 0, -0.42);
+      mkBar(0.1, 0.94, -0.31, 0); mkBar(0.1, 0.94, 0.31, 0);
+      const knob = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), white);
+      knob.position.set(0.18, 0, 0.06);
+      frame.add(knob);
+      frame.position.y = 0.24;
+      frame.rotation.x = -Math.PI / 2;
+      mesh.add(frame);
+    }
     const core = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.3, 0),
       new THREE.MeshStandardMaterial({
         color: 0xff5c8a, emissive: 0xe11d48, emissiveIntensity: 0.45, roughness: 0.3,
       }));
-    core.position.z = 0.62;
+    core.position.z = kind === 'shortcut' ? 0 : size / 2 + 0.1;
+    if (kind === 'shortcut') core.position.y = 0.3;
     core.name = 'weak-core';
     mesh.add(core);
-    // White outline + halo so targets pop at distance.
-    const outline = new THREE.LineSegments(
-      new THREE.EdgesGeometry(new THREE.BoxGeometry(1.12, 1.12, 1.12)),
-      new THREE.LineBasicMaterial({ color: 0xff9e57, transparent: true, opacity: 0.95 }));
-    mesh.add(outline);
-    const glow = makeGlowSprite(0xff8a5c, 1.9, 0.32);
+    const glow = makeGlowSprite(bodyColor, kind === 'gate' ? 1.9 : 2.6, 0.32);
     mesh.add(glow);
     mesh.position.set(x, y, z);
     mesh.castShadow = true;
     this.scene.add(mesh);
+
+    const extras: THREE.Object3D[] = [];
+    if (kind === 'lift') {
+      // Orange light pillar linking the target to the ghost steps.
+      const pillar = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.16, 0.3, 3.4, 12, 1, true),
+        new THREE.MeshBasicMaterial({
+          color: 0xff8a3d, transparent: true, opacity: 0.35,
+          side: THREE.DoubleSide, depthWrite: false,
+        }));
+      pillar.position.set(x, y - 2.2, z);
+      pillar.name = 'event-pillar';
+      this.scene.add(pillar);
+      extras.push(pillar);
+    } else if (kind === 'shortcut') {
+      // Visible drift track so players can lead the moving target.
+      const track = new THREE.Mesh(
+        new THREE.BoxGeometry(5.2, 0.07, 0.07),
+        new THREE.MeshBasicMaterial({ color: 0xa78bfa, transparent: true, opacity: 0.75 }));
+      track.position.set(x, y, z);
+      track.name = 'event-track';
+      this.scene.add(track);
+      extras.push(track);
+      for (const sx of [-2.6, 2.6]) {
+        const cap = new THREE.Mesh(
+          new THREE.OctahedronGeometry(0.16, 0),
+          new THREE.MeshBasicMaterial({ color: 0xa78bfa, transparent: true, opacity: 0.9 }));
+        cap.position.set(x + sx, y, z);
+        this.scene.add(cap);
+        extras.push(cap);
+      }
+    }
     this.targets.push({
-      mesh, gateId, basePos: new THREE.Vector3(x, y, z),
-      bobPhase: Math.random() * Math.PI * 2, alive: true,
+      mesh, gateId, kind, eventId, basePos: new THREE.Vector3(x, y, z),
+      bobPhase: Math.random() * Math.PI * 2, alive: true, extras,
     });
   }
 
@@ -160,13 +248,17 @@ export class TargetManager {
     return this.targets.filter((t) => t.alive).map((t) => t.mesh);
   }
 
-  /** Nearest alive target position (for the HUD direction indicator). */
-  public nearestAlive(from: THREE.Vector3): { pos: THREE.Vector3; dist: number } | null {
-    let best: { pos: THREE.Vector3; dist: number } | null = null;
+  /** Nearest alive target (for the HUD direction indicator; kind drives
+   *  the indicator color so event targets stand out). */
+  public nearestAlive(from: THREE.Vector3):
+    { pos: THREE.Vector3; dist: number; kind: TargetKind } | null {
+    let best: { pos: THREE.Vector3; dist: number; kind: TargetKind } | null = null;
     for (const t of this.targets) {
       if (!t.alive) continue;
       const dist = t.mesh.position.distanceTo(from);
-      if (!best || dist < best.dist) best = { pos: t.mesh.position.clone(), dist };
+      if (!best || dist < best.dist) {
+        best = { pos: t.mesh.position.clone(), dist, kind: t.kind };
+      }
     }
     return best;
   }
@@ -181,16 +273,46 @@ export class TargetManager {
 
   public handleHit(hitMesh: THREE.Object3D): HitOutcome {
     const target = this.targets.find((t) => t.mesh === hitMesh && t.alive);
-    if (!target) return { hit: false, destroyed: false, gateId: -1, remainingInGate: 0, position: null };
+    if (!target) {
+      return {
+        hit: false, destroyed: false, gateId: -1, kind: 'gate', eventId: '',
+        remainingInGate: 0, position: null,
+      };
+    }
     target.alive = false;
     target.mesh.visible = false;
+    for (const e of target.extras) e.visible = false;
     return {
       hit: true,
       destroyed: true,
       gateId: target.gateId,
-      remainingInGate: this.remainingInGate(target.gateId),
+      kind: target.kind,
+      eventId: target.eventId,
+      remainingInGate: target.kind === 'gate' ? this.remainingInGate(target.gateId) : 0,
       position: target.mesh.position.clone(),
     };
+  }
+
+  /** Hide event targets when their event arrives from the network
+   *  snapshot instead of a local shot. Idempotent. */
+  public hideEventTargets(eventId: string): void {
+    for (const t of this.targets) {
+      if (t.eventId === eventId && t.alive) {
+        t.alive = false;
+        t.mesh.visible = false;
+        for (const e of t.extras) e.visible = false;
+      }
+    }
+  }
+
+  /** Hide a gate's targets when its bridge event arrives remotely. */
+  public hideGateTargets(gateId: number): void {
+    for (const t of this.targets) {
+      if (t.kind === 'gate' && t.gateId === gateId && t.alive) {
+        t.alive = false;
+        t.mesh.visible = false;
+      }
+    }
   }
 
   public reset(): void {
@@ -198,6 +320,7 @@ export class TargetManager {
       t.alive = true;
       t.mesh.visible = true;
       t.mesh.position.copy(t.basePos);
+      for (const e of t.extras) e.visible = true;
     }
   }
 
@@ -205,12 +328,24 @@ export class TargetManager {
     this.time += dt;
     for (const t of this.targets) {
       if (!t.alive) continue;
-      t.mesh.rotation.y += dt * 1.4;
       const pulse = 1 + Math.sin(this.time * 4 + t.bobPhase) * 0.05;
-      t.mesh.scale.setScalar(pulse);
       t.mesh.position.y = t.basePos.y + Math.sin(this.time * 2.2 + t.bobPhase) * 0.35;
-      if (t.gateId === 1 || this.targets.length >= 5) {
-        t.mesh.position.x = t.basePos.x + Math.sin(this.time * 0.9 + t.bobPhase) * 1.1;
+      if (t.kind === 'lift') {
+        // Diamond sways gently so the up-arrow stays readable.
+        t.mesh.rotation.y = Math.sin(this.time * 1.6 + t.bobPhase) * 0.45;
+        t.mesh.scale.set(pulse, pulse * 1.45, pulse);
+        t.mesh.position.x = t.basePos.x;
+      } else if (t.kind === 'shortcut') {
+        // Hexagon slides along its visible track.
+        t.mesh.rotation.z = Math.sin(this.time * 2.4 + t.bobPhase) * 0.18;
+        t.mesh.scale.setScalar(pulse);
+        t.mesh.position.x = t.basePos.x + Math.sin(this.time * 1.15 + t.bobPhase) * 2.4;
+      } else {
+        t.mesh.rotation.y += dt * 1.4;
+        t.mesh.scale.setScalar(pulse);
+        if (t.gateId === 1 || this.targets.length >= 5) {
+          t.mesh.position.x = t.basePos.x + Math.sin(this.time * 0.9 + t.bobPhase) * 1.1;
+        }
       }
     }
   }
