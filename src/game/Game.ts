@@ -214,7 +214,7 @@ export class Game {
     // threshold so emissive signal pieces glow crisply without the
     // old wide halo washing the bright platforms.
     this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(window.innerWidth / 2, window.innerHeight / 2), 0.36, 0.45, 0.8);
+      new THREE.Vector2(window.innerWidth / 2, window.innerHeight / 2), 0.28, 0.45, 0.85);
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
     this.postfx = new PostFX(this.scene, this.camera, this.composer, this.bloomPass);
@@ -325,7 +325,7 @@ export class Game {
     this.composer.setPixelRatio(ratio);
     this.composer.setSize(window.innerWidth, window.innerHeight);
     this.bloomPass.enabled = this.qualityTier !== 'low';
-    this.bloomPass.strength = this.qualityTier === 'high' ? 0.36 : 0.24; // light scenes: gentle glow, no blowout
+    this.bloomPass.strength = this.qualityTier === 'high' ? 0.28 : 0.2; // 2026-12-29: 0.36 washed the scene foggy on iPad // light scenes: gentle glow, no blowout
     this.postfx.applyTier(this.qualityTier, window.innerWidth,
       window.innerHeight, ratio);
     this.renderer.shadowMap.enabled = this.qualityTier !== 'low';

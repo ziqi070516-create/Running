@@ -107,11 +107,41 @@ export class PostFX {
 
     this.gtao = new GTAOPass(scene, camera, w, h);
     this.gtao.output = GTAOPass.OUTPUT.Default;
-    this.gtao.blendIntensity = 0.9;
+    // 2026-12-29 real-device fix: 0.9 read as grey mottled ground on
+    // iPad; AO is grounding only, gameplay contrast comes first.
+    this.gtao.blendIntensity = 0.42;
     this.gtao.updateGtaoMaterial({
-      radius: 0.55, distanceExponent: 1.6, thickness: 1.2,
-      distanceFallOff: 0.6, scale: 1.15, samples: 16,
+      radius: 0.45, distanceExponent: 1.6, thickness: 1.0,
+      distanceFallOff: 0.6, scale: 0.8, samples: 16,
     });
+    // GTAO/Bokeh render the scene with override depth/normal materials
+    // and only hide Points/Lines. Glow sprites and other transparent
+    // quads (target halos, clouds, sun) then write solid-quad depth
+    // and stamp black squares over targets (seen on iPad Safari).
+    // Hide sprites + transparent/depthWrite-off objects for just
+    // these two passes' G-buffer renders, restore after.
+    const hideForGBuffer = (pass: { render: (...a: never[]) => void }) => {
+      const orig = pass.render.bind(pass);
+      pass.render = ((...args: never[]) => {
+        const hidden: THREE.Object3D[] = [];
+        scene.traverse((o) => {
+          if (!o.visible) return;
+          const mat = (o as THREE.Mesh).material as
+            THREE.Material | THREE.Material[] | undefined;
+          const mats = Array.isArray(mat) ? mat : mat ? [mat] : [];
+          if ((o as THREE.Sprite).isSprite
+              || mats.some((m) => m.transparent || !m.depthWrite)) {
+            o.visible = false;
+            hidden.push(o);
+          }
+        });
+        try { orig(...args); } finally {
+          for (const o of hidden) o.visible = true;
+        }
+      }) as never;
+    };
+    hideForGBuffer(this.gtao);
+    hideForGBuffer(this.bokeh);
 
     this.grade = new ShaderPass(Layer2Shader);
     this.smaa = new SMAAPass(w, h);
