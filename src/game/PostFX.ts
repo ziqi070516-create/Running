@@ -107,13 +107,20 @@ export class PostFX {
 
     this.gtao = new GTAOPass(scene, camera, w, h);
     this.gtao.output = GTAOPass.OUTPUT.Default;
-    // 2026-12-29 real-device fix: 0.9 read as grey mottled ground on
-    // iPad; AO is grounding only, gameplay contrast comes first.
-    this.gtao.blendIntensity = 0.42;
+    // 2026-12-29 real-device fixes: 0.9 read as grey mottled ground
+    // on iPad, then 0.42/radius 0.45 still stamped black outline
+    // lines along platform edges. AO is grounding only: keep it a
+    // soft contact tint, never an edge stroke. Small radius +
+    // thin occluders + low blend keeps corners grounded without
+    // tracing every silhouette.
+    this.gtao.blendIntensity = 0.16;
     this.gtao.updateGtaoMaterial({
-      radius: 0.45, distanceExponent: 1.6, thickness: 1.0,
-      distanceFallOff: 0.6, scale: 0.8, samples: 16,
+      radius: 0.18, distanceExponent: 2.0, thickness: 0.4,
+      distanceFallOff: 0.85, scale: 0.45, samples: 16,
     });
+    // Wider Poisson denoise spreads the half-res AO so its edge
+    // falloff cannot resolve into a 1-2px dark line on upscale.
+    this.gtao.updatePdMaterial({ radius: 10, radiusExponent: 2.4 });
     // GTAO/Bokeh render the scene with override depth/normal materials
     // and only hide Points/Lines. Glow sprites and other transparent
     // quads (target halos, clouds, sun) then write solid-quad depth
