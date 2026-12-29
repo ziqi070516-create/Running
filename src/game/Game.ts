@@ -115,6 +115,12 @@ export class Game {
   private combo = 0;
   private comboTimer = 0;
   private aiming = false;
+  // DOF focus follows the crosshair ray (throttled raycast); a fixed
+  // 15/26m focus blurred every target not at exactly that distance
+  // (real-device report: right-click aim = whole screen blurry).
+  private readonly dofRaycaster = new THREE.Raycaster();
+  private dofFocusDist = 20;
+  private dofRayTimer = 0;
   private currentFov = 75;
   private grappleLine: THREE.Line | null = null;
   private respawning = false;
@@ -3030,10 +3036,27 @@ export class Game {
     const hSpeed = Math.hypot(this.player.velocity.x, this.player.velocity.z);
     const speed01 = this.state === 'playing' && !this.aiming
       ? Math.min(1, Math.max(0, (hSpeed - 7) / 3.5)) : 0;
-    const dofFocus = this.aiming
-      ? (this.weapon.spec.id === 'sniper' ? 26 : 15)
+    // Aim DOF: focus = crosshair ray distance (targets/obstacles,
+    // throttled to ~8Hz), strength near-off so the scoped view stays
+    // sharp for shooting; only a whisper of edge softening remains.
+    // Menu/pause/finish keeps full-strength DOF at a fixed focus.
+    if (this.aiming) {
+      this.dofRayTimer -= dt;
+      if (this.dofRayTimer <= 0) {
+        this.dofRayTimer = 0.12;
+        this.dofRaycaster.setFromCamera(new THREE.Vector2(0, 0), this.camera);
+        this.dofRaycaster.far = 120;
+        const hits = this.dofRaycaster.intersectObjects(
+          [...this.targets.getMeshes(), ...this.world.obstacles], true);
+        if (hits.length > 0) {
+          this.dofFocusDist = THREE.MathUtils.clamp(hits[0].distance, 4, 80);
+        }
+      }
+    }
+    const dofFocus = this.aiming ? this.dofFocusDist
       : this.state !== 'playing' ? 11 : 0;
-    this.postfx.update(dt, speed01, dofFocus);
+    const dofStrength = this.aiming ? 0.15 : 1;
+    this.postfx.update(dt, speed01, dofFocus, dofStrength);
     if (this.bloomPass.enabled) this.composer.render();
     else this.renderer.render(this.scene, this.camera);
   };

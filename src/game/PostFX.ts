@@ -119,8 +119,11 @@ export class PostFX {
       : !this.coarse;
     const w = window.innerWidth, h = window.innerHeight;
 
+    // Aperture/maxblur already restrained vs first cut (0.00022/
+    // 0.0055 read as whole-screen blur on aim); aim state scales
+    // these down further in update() via dofStrength.
     this.bokeh = new BokehPass(scene, camera, {
-      focus: 14, aperture: 0.00022, maxblur: 0.0055,
+      focus: 14, aperture: 0.00012, maxblur: 0.0035,
     });
     this.bokeh.enabled = false; // state-driven in update()
 
@@ -213,7 +216,8 @@ export class PostFX {
    * that focus distance (metres); 0 = DOF off. `speed01` is the
    * sprint factor for radial blur.
    */
-  update(dt: number, speed01: number, dofFocus: number): void {
+  update(dt: number, speed01: number, dofFocus: number,
+      dofStrength = 1): void {
     const k = Math.min(1, dt * 6);
     this.speedSmooth += ((POSTFX.motionBlur ? speed01 : 0) - this.speedSmooth) * k;
     this.grade.material.uniforms.uSpeed.value = this.speedSmooth;
@@ -224,7 +228,17 @@ export class PostFX {
     if (wantDof) {
       if (!this.dofOn) this.focusSmooth = dofFocus;
       this.focusSmooth += (dofFocus - this.focusSmooth) * Math.min(1, dt * 8);
-      (this.bokeh.uniforms as { focus: { value: number } }).focus.value = this.focusSmooth;
+      const u = this.bokeh.uniforms as {
+        focus: { value: number };
+        aperture: { value: number };
+        maxblur: { value: number };
+      };
+      u.focus.value = this.focusSmooth;
+      // Aiming passes strength ~0.15: aperture nearly closed so the
+      // scoped/target view is sharp, maxblur capped to a faint edge
+      // softening. Menu/finish passes 1 for the full backdrop blur.
+      u.aperture.value = 0.00012 * dofStrength;
+      u.maxblur.value = 0.0035 * Math.max(0.25, dofStrength);
     }
     this.dofOn = wantDof;
     this.bokeh.enabled = wantDof;
