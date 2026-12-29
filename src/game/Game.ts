@@ -198,7 +198,7 @@ export class Game {
     );
     this.scene.add(this.camera);
 
-    this.world = new World(this.scene);
+    this.world = new World(this.scene, 1, this.renderer);
     this.player = new Player(this.camera, this.world.halfSize);
     this.player.onJump = () => this.sound.jump();
     this.effects = new Effects(this.scene);
@@ -2373,7 +2373,7 @@ export class Game {
     this.grappleLine = null;
     this.scene = new THREE.Scene();
     this.scene.add(this.camera);
-    this.world = new World(this.scene, level);
+    this.world = new World(this.scene, level, this.renderer);
     if (this.daily) {
       // Seeded extra stars near start/checkpoints/finish islands —
       // same layout for everyone today, reachable by construction.

@@ -73,6 +73,19 @@ interface GateBridge {
  * platforms, walk beams, bounce and speed pads, and shoot target gates
  * to materialize bridges.
  */
+/**
+ * Graphics upgrade layer-1 vertical slice (2026-12-29, kiki spec).
+ * Master switches: flip any to false to roll that piece back alone.
+ * Only level 6 uses the new path until the user confirms on device;
+ * every other level keeps the exact previous materials/lighting.
+ */
+export const GFX_SLICE = {
+  levels: [6] as number[],
+  materials: true,
+  environment: true,
+  shadowFollow: true,
+};
+
 export class World {
   public readonly halfSize = 175;
   public readonly colliders: THREE.Box3[] = [];
@@ -97,6 +110,10 @@ export class World {
   private readonly scene: THREE.Scene;
   private readonly moving: MovingPlatform[] = [];
   private dirLight: THREE.DirectionalLight | null = null;
+  private readonly renderer: THREE.WebGLRenderer | null;
+  private envTex: THREE.Texture | null = null;
+  /** True when this level runs the graphics layer-1 slice path. */
+  public readonly gfxSlice: boolean;
   private groundTex: THREE.CanvasTexture | null = null;
   private groundMat: THREE.MeshStandardMaterial | null = null;
   private readonly pulsingGlows: Array<{ sprite: THREE.Sprite; base: number; phase: number }> = [];
@@ -213,12 +230,81 @@ export class World {
     this.matBeam.emissive.set(pal.beamEmissive);
   }
 
-  constructor(scene: THREE.Scene, level = 1) {
+  /**
+   * Layer-1 PBR roles for the slice level (spec §3): matte platforms so
+   * white does not blow out, calmer orange trim emissive (readability
+   * without bloom), low env intensity on big surfaces. Colors unchanged.
+   */
+  private applySliceMaterials(): void {
+    Object.assign(this.matPlatform, { roughness: 0.9, metalness: 0, envMapIntensity: 0.3 });
+    Object.assign(this.matPlatformAlt, { roughness: 0.88, metalness: 0, envMapIntensity: 0.25 });
+    Object.assign(this.matEdge, { roughness: 0.55, metalness: 0, envMapIntensity: 0.4, emissiveIntensity: 0.15 });
+    Object.assign(this.matBeam, { roughness: 0.55, metalness: 0, envMapIntensity: 0.35, emissiveIntensity: 0.12 });
+  }
+
+  /**
+   * Procedural PMREM environment from the chapter sky (spec §4.1):
+   * gradient dome + warm sun blob + low ground bounce, no HDR download.
+   * Scene-level intensity stays conservative for the eye-comfort cap;
+   * ambient/hemi are lowered in setupLighting to compensate.
+   */
+  private setupSliceEnvironment(): void {
+    if (!this.renderer || !GFX_SLICE.environment) return;
+    try {
+      const [zenith, horizon, fog] = this.skyPalette();
+      const pal = this.palette();
+      const env = new THREE.Scene();
+      const dome = new THREE.Mesh(
+        new THREE.SphereGeometry(50, 16, 12),
+        new THREE.ShaderMaterial({
+          side: THREE.BackSide, depthWrite: false,
+          uniforms: {
+            top: { value: new THREE.Color(zenith) },
+            mid: { value: new THREE.Color(pal.mid) },
+            horizon: { value: new THREE.Color(horizon) },
+            bottom: { value: new THREE.Color(fog) },
+          },
+          vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+          fragmentShader: `varying vec3 vP; uniform vec3 top; uniform vec3 mid; uniform vec3 horizon; uniform vec3 bottom;
+            void main(){ float h = normalize(vP).y;
+              vec3 c = h > 0.25 ? mix(mid, top, pow((h - 0.25) / 0.75, 0.6))
+                : h > 0.0 ? mix(horizon, mid, pow(h / 0.25, 0.7))
+                : mix(horizon, bottom, pow(-h, 0.6));
+              gl_FragColor = vec4(c * 0.85, 1.0); }`,
+        }));
+      env.add(dome);
+      const sun = new THREE.Mesh(
+        new THREE.SphereGeometry(6, 12, 8),
+        new THREE.MeshBasicMaterial({ color: new THREE.Color(pal.sun).multiplyScalar(2.2) }));
+      sun.position.set(pal.sunPos[0] * 0.2, Math.max(6, pal.sunPos[1] * 0.25), pal.sunPos[2] * 0.2);
+      env.add(sun);
+      const ground = new THREE.Mesh(
+        new THREE.CircleGeometry(48, 24),
+        new THREE.MeshBasicMaterial({ color: new THREE.Color(0xe8c9a4).multiplyScalar(0.55) }));
+      ground.rotation.x = -Math.PI / 2;
+      ground.position.y = -8;
+      env.add(ground);
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      this.envTex = pmrem.fromScene(env, 0.04).texture;
+      pmrem.dispose();
+      this.scene.environment = this.envTex;
+      this.scene.environmentIntensity = 0.35;
+    } catch {
+      // Environment is an enhancement only; materials stay readable without it.
+      this.scene.environment = null;
+    }
+  }
+
+  constructor(scene: THREE.Scene, level = 1, renderer: THREE.WebGLRenderer | null = null) {
     this.scene = scene;
     this.level = level;
+    this.renderer = renderer;
+    this.gfxSlice = GFX_SLICE.levels.includes(level);
+    if (this.gfxSlice && GFX_SLICE.materials) this.applySliceMaterials();
     this.applyChapterPalette();
     this.setupEnvironment();
     this.setupLighting();
+    if (this.gfxSlice) this.setupSliceEnvironment();
     this.buildLava();
     if (this.level === 2) this.buildCourse2();
     else if (this.level === 3) this.buildCourse3();
@@ -409,8 +495,11 @@ export class World {
   }
 
   private setupLighting(): void {
-    this.scene.add(new THREE.AmbientLight(0xffffff, 0.52));
-    const hemi = new THREE.HemisphereLight(this.palette().hemiSky, this.palette().hemiGround, 0.7);
+    // Slice: IBL adds fill, so ambient/hemi step down to hold the
+    // eye-comfort brightness baseline (spec §4.2/§5).
+    const slice = this.gfxSlice && GFX_SLICE.environment;
+    this.scene.add(new THREE.AmbientLight(0xffffff, slice ? 0.3 : 0.52));
+    const hemi = new THREE.HemisphereLight(this.palette().hemiSky, this.palette().hemiGround, slice ? 0.45 : 0.7);
     hemi.position.set(0, 30, -30);
     this.scene.add(hemi);
     const dir = new THREE.DirectionalLight(0xfff4e0, 1.02);
@@ -420,17 +509,21 @@ export class World {
     dir.shadow.mapSize.set(2048, 2048);
     dir.shadow.camera.near = 1;
     dir.shadow.camera.far = 140;
-    dir.shadow.camera.left = -70;
-    dir.shadow.camera.right = 70;
-    dir.shadow.camera.top = 70;
-    dir.shadow.camera.bottom = -70;
-    dir.shadow.bias = -0.0005;
+    // Slice: tighter 70m shadow box that follows the player (spec §4.3)
+    // instead of one static 140m box for the whole course.
+    const half = this.gfxSlice && GFX_SLICE.shadowFollow ? 35 : 70;
+    dir.shadow.camera.left = -half;
+    dir.shadow.camera.right = half;
+    dir.shadow.camera.top = half;
+    dir.shadow.camera.bottom = -half;
+    dir.shadow.bias = this.gfxSlice ? -0.0002 : -0.0005;
+    dir.shadow.normalBias = this.gfxSlice ? 0.03 : 0;
     this.dirLight = dir;
     this.scene.add(dir, dir.target);
     // Soft chapter accent point lights warm the white platforms.
     const pal = this.palette();
     for (let i = 0; i < 3; i++) {
-      const pt = new THREE.PointLight(i % 2 ? pal.accent2 : pal.accent, 15, 46, 1.8);
+      const pt = new THREE.PointLight(i % 2 ? pal.accent2 : pal.accent, slice ? 10 : 15, 46, 1.8);
       pt.position.set(i % 2 ? 9 : -9, 9 + i * 2, 4 - i * 52);
       this.scene.add(pt);
     }
@@ -817,7 +910,11 @@ export class World {
   private addStar(x: number, y: number, z: number): void {
     const mesh = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.42, 0),
-      new THREE.MeshStandardMaterial({
+      new THREE.MeshStandardMaterial(this.gfxSlice && GFX_SLICE.materials ? {
+        // Spec §3.2: metallic gold + env sparkle, #E8890C outline kept below.
+        color: 0xffc93c, emissive: 0xffc93c, emissiveIntensity: 0.3,
+        roughness: 0.3, metalness: 0.6, envMapIntensity: 0.9,
+      } : {
         color: 0xffc93c, emissive: 0xffc93c, emissiveIntensity: 0.38,
         roughness: 0.25, metalness: 0.5,
       }));
@@ -1967,6 +2064,14 @@ export class World {
 
   public update(dt: number, playerPos: THREE.Vector3, playerGrounded: boolean): THREE.Vector3 {
     this.time += dt;
+    if (this.gfxSlice && GFX_SLICE.shadowFollow && this.dirLight) {
+      // Snap to a 0.1m grid so the shadow map does not swim while running.
+      const tx = Math.round(playerPos.x * 10) / 10;
+      const tz = Math.round((playerPos.z - 12) * 10) / 10;
+      this.dirLight.target.position.set(tx, 0, tz);
+      this.dirLight.position.set(tx + 25, 40, tz + 40);
+      this.dirLight.target.updateMatrixWorld();
+    }
     // Event platforms rise from 2.2m below their ghost outline.
     for (const ep of this.eventPlatforms) {
       if (!ep.active) {
