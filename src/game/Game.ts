@@ -319,20 +319,34 @@ export class Game {
       this.qualityTier = this.qualitySetting;
     }
     const dpr = window.devicePixelRatio || 1;
-    const ratio = this.qualityTier === 'high' ? Math.min(dpr, 2)
-      : this.qualityTier === 'medium' ? Math.min(dpr, 1.5) : 1;
+    // 2026-12-29 real-device: a stretch of the run dropped fps hard
+    // on iPad (dense item/target section). The full composer chain
+    // (render+bloom+grade+SMAA) at DPR 2 is the main cost there, so
+    // touch-primary high caps at 1.5 (still crisp with SMAA) and
+    // medium at 1.25; desktop keeps 2 / 1.5.
+    const coarse = window.matchMedia('(pointer: coarse)').matches;
+    const ratio = this.qualityTier === 'high'
+      ? Math.min(dpr, coarse ? 1.5 : 2)
+      : this.qualityTier === 'medium' ? Math.min(dpr, coarse ? 1.25 : 1.5) : 1;
     this.renderer.setPixelRatio(ratio);
     this.composer.setPixelRatio(ratio);
     this.composer.setSize(window.innerWidth, window.innerHeight);
     this.bloomPass.enabled = this.qualityTier !== 'low';
+    // Bloom is low-frequency glow: run it at half res (composer
+    // setSize above resets it to full, so halve after). Big fill
+    // saving on iPad, no visible change at radius 0.45.
+    this.bloomPass.setSize(Math.max(1, window.innerWidth * ratio / 2),
+      Math.max(1, window.innerHeight * ratio / 2));
     this.bloomPass.strength = this.qualityTier === 'high' ? 0.28 : 0.2; // 2026-12-29: 0.36 washed the scene foggy on iPad // light scenes: gentle glow, no blowout
     this.postfx.applyTier(this.qualityTier, window.innerWidth,
       window.innerHeight, ratio);
     this.renderer.shadowMap.enabled = this.qualityTier !== 'low';
-    this.world.setShadowQuality(this.qualityTier === 'high' ? 2048 : 1024,
+    this.world.setShadowQuality(
+      this.qualityTier === 'high' && !coarse ? 2048 : 1024,
       this.qualityTier !== 'low');
-    this.effects.particleScale = this.qualityTier === 'high' ? 1
-      : this.qualityTier === 'medium' ? 0.65 : 0.35;
+    this.effects.particleScale = this.qualityTier === 'high'
+      ? (coarse ? 0.7 : 1)
+      : this.qualityTier === 'medium' ? 0.5 : 0.3;
     // Cat fine detail (whiskers/stripes/toe beans) off on low tier.
     const detailHigh = this.qualityTier !== 'low';
     setDefaultCharacterDetail(detailHigh);
@@ -2858,11 +2872,13 @@ export class Game {
     if (this.qualitySetting === 'auto' && this.state === 'playing') {
       this.fpsFrames += 1;
       this.fpsTime += dt;
-      if (this.fpsTime >= 4) {
+      // 1.5s window + 45fps bar (was 4s / 38): a bad stretch now
+      // sheds a tier within ~1.5s instead of dragging for 4s+.
+      if (this.fpsTime >= 1.5) {
         const fps = this.fpsFrames / this.fpsTime;
         this.fpsFrames = 0;
         this.fpsTime = 0;
-        if (fps < 38 && this.autoTierIndex < 2) {
+        if (fps < 45 && this.autoTierIndex < 2) {
           this.autoTierIndex += 1;
           this.applyQuality();
         }

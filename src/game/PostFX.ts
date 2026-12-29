@@ -97,6 +97,7 @@ export class PostFX {
    * ?ao=on / ?ao=off forces either way (testing / rollback).
    */
   private readonly aoAllowed: boolean;
+  private readonly coarse: boolean;
   private readonly gtao: GTAOPass;
   private readonly bokeh: BokehPass;
   private readonly grade: ShaderPass;
@@ -111,10 +112,11 @@ export class PostFX {
       composer: EffectComposer, bloomPass: { enabled: boolean }) {
     const params = new URLSearchParams(window.location.search);
     this.enabled = params.get('gfx2') !== 'off';
+    this.coarse = window.matchMedia('(pointer: coarse)').matches;
     const aoParam = params.get('ao');
     this.aoAllowed = aoParam === 'on' ? true
       : aoParam === 'off' ? false
-      : !window.matchMedia('(pointer: coarse)').matches;
+      : !this.coarse;
     const w = window.innerWidth, h = window.innerHeight;
 
     this.bokeh = new BokehPass(scene, camera, {
@@ -185,8 +187,12 @@ export class PostFX {
     this.tier = tier;
     const on = this.enabled && tier !== 'low';
     this.gtao.enabled = on && POSTFX.ao && this.aoAllowed && tier === 'high';
-    this.smaa.enabled = on && POSTFX.aa && tier === 'high';
-    this.fxaa.enabled = on && POSTFX.aa && tier === 'medium';
+    // SMAA is multi-pass and pricey on iPad fill rate; touch
+    // devices use single-pass FXAA even on high (edges still
+    // smoothed, big saving in dense sections). Desktop: SMAA.
+    this.smaa.enabled = on && POSTFX.aa && tier === 'high' && !this.coarse;
+    this.fxaa.enabled = on && POSTFX.aa
+      && (tier === 'medium' || (tier === 'high' && this.coarse));
     this.grade.enabled = on && (POSTFX.grade || POSTFX.motionBlur);
     if (!on) this.bokeh.enabled = false;
     this.resize(width, height, pixelRatio);
