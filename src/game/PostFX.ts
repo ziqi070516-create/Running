@@ -84,6 +84,19 @@ const Layer2Shader = {
 export class PostFX {
   /** Master switch: false when ?gfx2=off (whole layer rolled back). */
   readonly enabled: boolean;
+  /**
+   * AO gate: half-res GTAO + wide denoise stamps a dark halo ring
+   * around small bright gameplay pieces (stars, item boxes, targets)
+   * — three real-device rounds on iPad (black squares, then edge
+   * lines, then stars/items still lined) at blend 0.9 -> 0.42 -> 0.16.
+   * The halo lands on the pixels *around* the silhouette, so masking
+   * the pieces themselves cannot exempt them. Touch-primary devices
+   * (iPad/phone) therefore skip AO entirely and keep the rest of
+   * layer 2 (DOF, sprint blur, SMAA/FXAA, grade); contact grounding
+   * there comes from the follow shadow. Desktop keeps AO.
+   * ?ao=on / ?ao=off forces either way (testing / rollback).
+   */
+  private readonly aoAllowed: boolean;
   private readonly gtao: GTAOPass;
   private readonly bokeh: BokehPass;
   private readonly grade: ShaderPass;
@@ -96,8 +109,12 @@ export class PostFX {
 
   constructor(scene: THREE.Scene, camera: THREE.PerspectiveCamera,
       composer: EffectComposer, bloomPass: { enabled: boolean }) {
-    const off = new URLSearchParams(window.location.search).get('gfx2') === 'off';
-    this.enabled = !off;
+    const params = new URLSearchParams(window.location.search);
+    this.enabled = params.get('gfx2') !== 'off';
+    const aoParam = params.get('ao');
+    this.aoAllowed = aoParam === 'on' ? true
+      : aoParam === 'off' ? false
+      : !window.matchMedia('(pointer: coarse)').matches;
     const w = window.innerWidth, h = window.innerHeight;
 
     this.bokeh = new BokehPass(scene, camera, {
@@ -167,7 +184,7 @@ export class PostFX {
       pixelRatio: number): void {
     this.tier = tier;
     const on = this.enabled && tier !== 'low';
-    this.gtao.enabled = on && POSTFX.ao && tier === 'high';
+    this.gtao.enabled = on && POSTFX.ao && this.aoAllowed && tier === 'high';
     this.smaa.enabled = on && POSTFX.aa && tier === 'high';
     this.fxaa.enabled = on && POSTFX.aa && tier === 'medium';
     this.grade.enabled = on && (POSTFX.grade || POSTFX.motionBlur);
