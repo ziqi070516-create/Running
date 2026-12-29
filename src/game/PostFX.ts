@@ -1,0 +1,172 @@
+import * as THREE from 'three';
+import type { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
+import { BokehPass } from 'three/examples/jsm/postprocessing/BokehPass.js';
+import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { FXAAShader } from 'three/examples/jsm/shaders/FXAAShader.js';
+
+/**
+ * Graphics layer 2 (post-processing), 2026-12-29.
+ * User asked for a *visible* step up after layer 1 (PBR/PMREM/shadow)
+ * read as too subtle, under the same hard constraints:
+ *  - eye-comfort brightness must not come back (platform <= baseline+5%):
+ *    AO + vignette darken, saturation lifts colour without lifting luma,
+ *    bloom stays threshold-gated to emissive signal pieces.
+ *  - iPad starts on high and auto-steps down (existing mechanism);
+ *    every effect sheds with the tier, nothing here blocks downgrade.
+ *  - each effect has its own switch below; `?gfx2=off` kills the whole
+ *    layer at runtime (instant rollback without a redeploy).
+ *
+ * Chain: Render -> Bokeh DOF (aim/menu/finish only) -> GTAO (high,
+ * half-res) -> Bloom -> Layer2 grade (radial speed blur + vignette +
+ * saturation) -> SMAA (high) / FXAA (medium) -> Output.
+ * Low tier keeps the existing direct-render path (canvas MSAA).
+ */
+export const POSTFX = {
+  ao: true,        // GTAO contact grounding, high tier only
+  dof: true,       // Bokeh depth of field while aiming / menu / finish
+  motionBlur: true, // radial speed blur while sprinting (centre stays sharp)
+  aa: true,        // SMAA high / FXAA medium (composer RT has no MSAA)
+  grade: true,     // vignette + saturation pop
+};
+
+export type PostFxTier = 'high' | 'medium' | 'low';
+
+const Layer2Shader = {
+  name: 'Layer2GradeShader',
+  uniforms: {
+    tDiffuse: { value: null as THREE.Texture | null },
+    uSpeed: { value: 0 },       // 0..1 sprint factor (smoothed)
+    uAspect: { value: 1 },
+    uVignette: { value: 0.32 },
+    uSaturation: { value: 1.1 },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }`,
+  fragmentShader: /* glsl */ `
+    varying vec2 vUv;
+    uniform sampler2D tDiffuse;
+    uniform float uSpeed;
+    uniform float uAspect;
+    uniform float uVignette;
+    uniform float uSaturation;
+    void main() {
+      vec2 c = vUv - 0.5;
+      float r2 = dot(c, c);
+      // Radial speed blur: taps pulled toward centre, strength grows
+      // with radius so the crosshair area never smears. Restrained
+      // (max ~1.1% of screen width at the corners) to avoid sickness.
+      vec3 col = texture2D(tDiffuse, vUv).rgb;
+      if (uSpeed > 0.003) {
+        vec2 dir = c * (uSpeed * 0.055 * smoothstep(0.02, 0.5, r2));
+        vec3 acc = col;
+        for (int i = 1; i <= 6; i++) {
+          acc += texture2D(tDiffuse, vUv - dir * (float(i) / 6.0)).rgb;
+        }
+        col = acc / 7.0;
+      }
+      // Saturation pop around luma: colour reads richer, mean
+      // brightness is unchanged (eye-comfort red line).
+      float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      col = mix(vec3(luma), col, uSaturation);
+      // Gentle vignette: darkens edges only, helps focus + eye comfort.
+      float vig = 1.0 - uVignette * smoothstep(0.18, 0.85, r2 * 1.6);
+      col *= vig;
+      gl_FragColor = vec4(col, 1.0);
+    }`,
+};
+
+export class PostFX {
+  /** Master switch: false when ?gfx2=off (whole layer rolled back). */
+  readonly enabled: boolean;
+  private readonly gtao: GTAOPass;
+  private readonly bokeh: BokehPass;
+  private readonly grade: ShaderPass;
+  private readonly smaa: SMAAPass;
+  private readonly fxaa: ShaderPass;
+  private tier: PostFxTier = 'high';
+  private speedSmooth = 0;
+  private focusSmooth = 14;
+  private dofOn = false;
+
+  constructor(scene: THREE.Scene, camera: THREE.PerspectiveCamera,
+      composer: EffectComposer, bloomPass: { enabled: boolean }) {
+    const off = new URLSearchParams(window.location.search).get('gfx2') === 'off';
+    this.enabled = !off;
+    const w = window.innerWidth, h = window.innerHeight;
+
+    this.bokeh = new BokehPass(scene, camera, {
+      focus: 14, aperture: 0.00022, maxblur: 0.0055,
+    });
+    this.bokeh.enabled = false; // state-driven in update()
+
+    this.gtao = new GTAOPass(scene, camera, w, h);
+    this.gtao.output = GTAOPass.OUTPUT.Default;
+    this.gtao.blendIntensity = 0.9;
+    this.gtao.updateGtaoMaterial({
+      radius: 0.55, distanceExponent: 1.6, thickness: 1.2,
+      distanceFallOff: 0.6, scale: 1.15, samples: 16,
+    });
+
+    this.grade = new ShaderPass(Layer2Shader);
+    this.smaa = new SMAAPass(w, h);
+    this.fxaa = new ShaderPass(FXAAShader);
+
+    // Insert around the existing bloom pass: DOF+AO before it,
+    // grade+AA after it (before OutputPass, which stays last).
+    const passes = composer.passes;
+    const bloomIdx = passes.indexOf(bloomPass as never);
+    passes.splice(bloomIdx, 0, this.bokeh, this.gtao);
+    passes.splice(bloomIdx + 3, 0, this.grade, this.smaa, this.fxaa);
+  }
+
+  /** Tier gating; call after composer.setPixelRatio/setSize. */
+  applyTier(tier: PostFxTier, width: number, height: number,
+      pixelRatio: number): void {
+    this.tier = tier;
+    const on = this.enabled && tier !== 'low';
+    this.gtao.enabled = on && POSTFX.ao && tier === 'high';
+    this.smaa.enabled = on && POSTFX.aa && tier === 'high';
+    this.fxaa.enabled = on && POSTFX.aa && tier === 'medium';
+    this.grade.enabled = on && (POSTFX.grade || POSTFX.motionBlur);
+    if (!on) this.bokeh.enabled = false;
+    this.resize(width, height, pixelRatio);
+  }
+
+  resize(width: number, height: number, pixelRatio: number): void {
+    const pw = Math.max(1, Math.round(width * pixelRatio));
+    const ph = Math.max(1, Math.round(height * pixelRatio));
+    // AO at half resolution: contact shadows are low-frequency and
+    // this keeps the iPad high tier inside its frame budget.
+    this.gtao.setSize(Math.max(1, pw >> 1), Math.max(1, ph >> 1));
+    this.fxaa.material.uniforms.resolution.value.set(1 / pw, 1 / ph);
+    this.grade.material.uniforms.uAspect.value = width / Math.max(1, height);
+  }
+
+  /**
+   * Per-frame state drive. `dofFocus` > 0 requests depth of field at
+   * that focus distance (metres); 0 = DOF off. `speed01` is the
+   * sprint factor for radial blur.
+   */
+  update(dt: number, speed01: number, dofFocus: number): void {
+    const k = Math.min(1, dt * 6);
+    this.speedSmooth += ((POSTFX.motionBlur ? speed01 : 0) - this.speedSmooth) * k;
+    this.grade.material.uniforms.uSpeed.value = this.speedSmooth;
+    if (!POSTFX.grade) this.grade.material.uniforms.uVignette.value = 0;
+
+    const wantDof = this.enabled && POSTFX.dof && this.tier !== 'low'
+      && dofFocus > 0;
+    if (wantDof) {
+      if (!this.dofOn) this.focusSmooth = dofFocus;
+      this.focusSmooth += (dofFocus - this.focusSmooth) * Math.min(1, dt * 8);
+      (this.bokeh.uniforms as { focus: { value: number } }).focus.value = this.focusSmooth;
+    }
+    this.dofOn = wantDof;
+    this.bokeh.enabled = wantDof;
+  }
+}

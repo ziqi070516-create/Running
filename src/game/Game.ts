@@ -27,6 +27,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { PostFX } from './PostFX';
 
 type QualitySetting = 'auto' | 'high' | 'medium' | 'low';
 type QualityTier = 'high' | 'medium' | 'low';
@@ -106,6 +107,7 @@ export class Game {
   private readonly composer: EffectComposer;
   private readonly renderPass: RenderPass;
   private readonly bloomPass: UnrealBloomPass;
+  private readonly postfx: PostFX; // graphics layer 2 (see PostFX.ts)
   private qualitySetting: QualitySetting = 'auto';
   private qualityTier: QualityTier = 'high';
   private touchOverride: 'auto' | 'on' | 'off' = 'auto';
@@ -208,10 +210,14 @@ export class Game {
     this.composer = new EffectComposer(this.renderer);
     this.renderPass = new RenderPass(this.scene, this.camera);
     this.composer.addPass(this.renderPass);
+    // Layer-2 bloom refinement: tighter radius, slightly lower
+    // threshold so emissive signal pieces glow crisply without the
+    // old wide halo washing the bright platforms.
     this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(window.innerWidth / 2, window.innerHeight / 2), 0.34, 0.6, 0.85);
+      new THREE.Vector2(window.innerWidth / 2, window.innerHeight / 2), 0.36, 0.45, 0.8);
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
+    this.postfx = new PostFX(this.scene, this.camera, this.composer, this.bloomPass);
     this.targets = new TargetManager(this.scene);
     this.ui = new UI();
     this.touchControls = new TouchControls({
@@ -319,7 +325,9 @@ export class Game {
     this.composer.setPixelRatio(ratio);
     this.composer.setSize(window.innerWidth, window.innerHeight);
     this.bloomPass.enabled = this.qualityTier !== 'low';
-    this.bloomPass.strength = this.qualityTier === 'high' ? 0.28 : 0.2; // light scenes: gentle glow, no blowout
+    this.bloomPass.strength = this.qualityTier === 'high' ? 0.36 : 0.24; // light scenes: gentle glow, no blowout
+    this.postfx.applyTier(this.qualityTier, window.innerWidth,
+      window.innerHeight, ratio);
     this.renderer.shadowMap.enabled = this.qualityTier !== 'low';
     this.world.setShadowQuality(this.qualityTier === 'high' ? 2048 : 1024,
       this.qualityTier !== 'low');
@@ -544,6 +552,8 @@ export class Game {
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(window.innerWidth, window.innerHeight);
       this.composer.setSize(window.innerWidth, window.innerHeight);
+      this.postfx.resize(window.innerWidth, window.innerHeight,
+        this.renderer.getPixelRatio());
     });
 
     // Input mode follows the input actually used, not whether the device
@@ -2999,6 +3009,15 @@ export class Game {
       }
     }
 
+    // Graphics layer 2 state drive: radial blur from sprint speed,
+    // depth of field while aiming or on menu/pause/finish screens.
+    const hSpeed = Math.hypot(this.player.velocity.x, this.player.velocity.z);
+    const speed01 = this.state === 'playing' && !this.aiming
+      ? Math.min(1, Math.max(0, (hSpeed - 7) / 3.5)) : 0;
+    const dofFocus = this.aiming
+      ? (this.weapon.spec.id === 'sniper' ? 26 : 15)
+      : this.state !== 'playing' ? 11 : 0;
+    this.postfx.update(dt, speed01, dofFocus);
     if (this.bloomPass.enabled) this.composer.render();
     else this.renderer.render(this.scene, this.camera);
   };
