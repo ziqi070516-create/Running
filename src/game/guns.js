@@ -17,7 +17,7 @@
 //   // 开火：guns.rifle.muzzle.getWorldPosition(v);  // 曳光起点
 //
 // 注意：group 已设 frustumCulled=false 避免贴近相机时被裁剪；
-//       材质为 MeshStandardMaterial，roughness 高、metalness 低，适配压暗护眼版亮度。
+//       材质按画质第一层 PBR 角色分工（见 mat()），颜色不变，适配压暗护眼版亮度。
 
 import * as THREE from 'three';
 
@@ -34,12 +34,21 @@ export const GUN_COLORS = {
 };
 
 const matCache = new Map();
+// Graphics layer-1 PBR roles (spec §3.3): white body gets highlight
+// rolloff, navy grip stays matte rubber, grey metal is the main
+// environment-reflection beneficiary. Colors unchanged.
 function mat(color, rough = 0.55) {
   const key = color + '/' + rough;
   if (!matCache.has(key)) {
-    matCache.set(key, new THREE.MeshStandardMaterial({
-      color, roughness: rough, metalness: 0.08,
-    }));
+    const role =
+      color === GUN_COLORS.grey ? { roughness: 0.35, metalness: 0.9, envMapIntensity: 1.1 } :
+      color === GUN_COLORS.navy ? { roughness: 0.8, metalness: 0, envMapIntensity: 0.35 } :
+      color === GUN_COLORS.glass ? { roughness: 0.08, metalness: 0, envMapIntensity: 1.2 } :
+      color === GUN_COLORS.orange || color === GUN_COLORS.pink ||
+      color === GUN_COLORS.orangeDark || color === GUN_COLORS.orangeLight
+        ? { roughness: 0.4, metalness: 0.1, envMapIntensity: 0.6 } :
+        { roughness: Math.min(rough, 0.45), metalness: 0.05, envMapIntensity: 0.7 };
+    matCache.set(key, new THREE.MeshStandardMaterial({ color, ...role }));
   }
   return matCache.get(key);
 }

@@ -97,7 +97,7 @@ export function buildItemBox(): THREE.Group {
     new THREE.BoxGeometry(0.85, 0.85, 0.85),
     new THREE.MeshStandardMaterial({
       color: 0xfff1e2, emissive: 0xff8a3d, emissiveIntensity: 0.55,
-      roughness: 0.35, metalness: 0.05, transparent: true, opacity: 0.92,
+      roughness: 0.4, metalness: 0.1, envMapIntensity: 0.35, transparent: true, opacity: 0.92,
     }));
   cube.castShadow = true;
   group.add(cube);

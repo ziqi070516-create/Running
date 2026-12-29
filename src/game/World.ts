@@ -74,13 +74,13 @@ interface GateBridge {
  * to materialize bridges.
  */
 /**
- * Graphics upgrade layer-1 vertical slice (2026-12-29, kiki spec).
- * Master switches: flip any to false to roll that piece back alone.
- * Only level 6 uses the new path until the user confirms on device;
- * every other level keeps the exact previous materials/lighting.
+ * Graphics upgrade layer-1 (2026-12-29, kiki spec). Level-6 slice
+ * confirmed by the user, rolled out to all 15 levels; environment
+ * colors follow each chapter palette. Master switches: flip any to
+ * false to roll that piece back alone.
  */
 export const GFX_SLICE = {
-  levels: [6] as number[],
+  levels: [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15] as number[],
   materials: true,
   environment: true,
   shadowFollow: true,
@@ -280,7 +280,7 @@ export class World {
       env.add(sun);
       const ground = new THREE.Mesh(
         new THREE.CircleGeometry(48, 24),
-        new THREE.MeshBasicMaterial({ color: new THREE.Color(0xe8c9a4).multiplyScalar(0.55) }));
+        new THREE.MeshBasicMaterial({ color: new THREE.Color(pal.hemiGround).multiplyScalar(0.55) }));
       ground.rotation.x = -Math.PI / 2;
       ground.position.y = -8;
       env.add(ground);
@@ -341,6 +341,8 @@ export class World {
 
   /** Free GPU resources of a discarded level scene. */
   public static disposeScene(scene: THREE.Scene): void {
+    scene.environment?.dispose();
+    scene.environment = null;
     scene.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
       if (mesh.geometry) mesh.geometry.dispose();

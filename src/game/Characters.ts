@@ -61,11 +61,11 @@ class Kit {
   private cache = new Map<string, THREE.MeshStandardMaterial>();
   constructor() {}
 
-  mat(color: number, roughness = 0.72): THREE.MeshStandardMaterial {
+  mat(color: number, roughness = 0.92): THREE.MeshStandardMaterial {
     const key = `${color}/${roughness}`;
     let m = this.cache.get(key);
     if (!m) {
-      m = new THREE.MeshStandardMaterial({ color, roughness });
+      m = new THREE.MeshStandardMaterial({ color, roughness, metalness: 0, envMapIntensity: 0.35 });
       this.cache.set(key, m);
     }
     return m;
@@ -120,8 +120,8 @@ class Kit {
 
 
 /** Small helpers kept for cosmetics (not palette-shared). */
-function mat(color: number, roughness = 0.65): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({ color, roughness });
+function mat(color: number, roughness = 0.9): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({ color, roughness, metalness: 0, envMapIntensity: 0.35 });
 }
 function sphere(r: number, color: number, x = 0, y = 0, z = 0): THREE.Mesh {
   const m = new THREE.Mesh(new THREE.SphereGeometry(r, 16, 12), mat(color));
@@ -443,7 +443,14 @@ function loadAiModel(id: CharacterId): Promise<THREE.Group> {
             obj.geometry.computeVertexNormals();
           }
           const m = obj.material as THREE.MeshStandardMaterial;
-          if (m && 'envMapIntensity' in m) m.envMapIntensity = 0.55;
+          if (m && 'envMapIntensity' in m) {
+            // Spec §3.4: matte fur, texture kept; drop stray COLOR_0
+            // vertex colors that can darken patches of the GLB.
+            m.envMapIntensity = 0.4;
+            m.roughness = 0.92;
+            m.metalness = 0;
+            if (obj.geometry.getAttribute('color')) m.vertexColors = false;
+          }
         }
       });
       const wrap = new THREE.Group();

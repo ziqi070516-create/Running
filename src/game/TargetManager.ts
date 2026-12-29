@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { makeGlowSprite } from './Effects';
+import { GFX_SLICE } from './World';
 
 export type TargetKind = 'gate' | 'lift' | 'shortcut' | 'sniper';
 
@@ -189,10 +190,10 @@ export class TargetManager {
           // grapple diamond. Bigger radius = touch-scope friendly.
           ? new THREE.CylinderGeometry(1.05, 1.05, 0.4, 6)
           : new THREE.BoxGeometry(size, size, size);
-    // Graphics layer-1 slice (level 6 only): spec §3.2 target roles —
+    // Graphics layer-1 (all levels): spec §3.2 target roles —
     // slight metalness so targets pop off matte platforms, env capped
     // so pink/orange do not wash out. Shape/icon/motion coding unchanged.
-    const slice = this.level === 6;
+    const slice = GFX_SLICE.materials && GFX_SLICE.levels.includes(this.level);
     const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
       color: bodyColor, roughness: slice ? 0.45 : 0.35,
       metalness: slice ? 0.1 : 0.05, envMapIntensity: slice ? 0.35 : 1,
